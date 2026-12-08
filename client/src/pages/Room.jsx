@@ -96,22 +96,25 @@ export default function Room() {
       let msg
       try { msg = JSON.parse(ev.data) } catch { return }
 
+      // init / peer_joined / peer_left come from the server itself and never
+      // carry `from`; anything relayed from another peer always does.
+      const fromServer = msg.from === undefined
+      if (!fromServer && !isValid(msg.from)) return
+
       if (msg.type === 'init') {
-        if (!isValid(msg.peerId)) return
+        if (!fromServer || !isValid(msg.peerId)) return
         ;(msg.peers || []).filter(isValid).forEach(pid => buildPC(pid, false))
         return
       }
 
-      if (msg.from && !isValid(msg.from)) return
-
       switch (msg.type) {
         case 'peer_joined': {
-          if (!isValid(msg.peerId)) return
+          if (!fromServer || !isValid(msg.peerId)) return
           buildPC(msg.peerId, true)
           break
         }
         case 'peer_left': {
-          if (!isValid(msg.peerId)) return
+          if (!fromServer || !isValid(msg.peerId)) return
           connectionsRef.current[msg.peerId]?.pc.close()
           delete connectionsRef.current[msg.peerId]
           removeStream(msg.peerId)
@@ -249,7 +252,7 @@ export default function Room() {
     <div className="h-screen flex flex-col bg-slate-900 relative overflow-hidden">
 
       {/* Header */}
-      <header className="flex items-center justify-between px-5 py-3 bg-slate-900/90 backdrop-blur border-b border-slate-800 z-10">
+      <header className="flex items-center justify-between px-5 py-3 bg-slate-900/90 backdrop-blur-sm border-b border-slate-800 z-10">
         <div className="flex items-center gap-2.5">
           <div className="w-7 h-7 bg-blue-600 rounded-lg flex items-center justify-center">
             <svg className="w-3.5 h-3.5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -317,7 +320,7 @@ export default function Room() {
 
       {/* Pre-join overlay */}
       {!joined && (
-        <div className="absolute inset-0 bg-slate-900/70 backdrop-blur-sm flex items-center justify-center z-20 p-6">
+        <div className="absolute inset-0 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center z-20 p-6">
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-8 text-center">
             <div className="w-16 h-16 bg-blue-50 rounded-2xl flex items-center justify-center mx-auto mb-5">
               <svg className="w-8 h-8 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -327,7 +330,7 @@ export default function Room() {
             </div>
             <h2 className="text-xl font-bold text-gray-900 mb-1">Ready to join?</h2>
             <p className="text-slate-400 text-sm mb-2">
-              Room <span className="font-mono text-slate-600 bg-slate-50 px-1.5 py-0.5 rounded">{sessionId}</span>
+              Room <span className="font-mono text-slate-600 bg-slate-50 px-1.5 py-0.5 rounded-sm">{sessionId}</span>
             </p>
             <p className="text-slate-400 text-xs mb-6">Camera and mic are optional — you can still screen share without them.</p>
             <button

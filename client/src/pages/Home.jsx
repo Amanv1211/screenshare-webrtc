@@ -49,7 +49,7 @@ export default function Home() {
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-white to-blue-50 flex items-center justify-center p-6">
+    <div className="min-h-screen bg-linear-to-br from-slate-50 via-white to-blue-50 flex items-center justify-center p-6">
       <div className="w-full max-w-md">
         {/* Brand */}
         <div className="text-center mb-8">
@@ -70,7 +70,7 @@ export default function Home() {
           <button
             onClick={createRoom}
             disabled={creating}
-            className="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-semibold py-3.5 rounded-xl transition-all disabled:opacity-60 shadow-sm shadow-blue-200"
+            className="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-semibold py-3.5 rounded-xl transition-all disabled:opacity-60 shadow-xs shadow-blue-200"
           >
             {creating
               ? <span className="w-5 h-5 border-2 border-white/40 border-t-white rounded-full animate-spin" />
@@ -124,7 +124,7 @@ export default function Home() {
                 onChange={e => { setJoinInput(e.target.value); setError('') }}
                 onKeyDown={e => e.key === 'Enter' && joinRoom()}
                 placeholder="Room code (e.g. a3f9bc)"
-                className={`flex-1 border rounded-xl px-4 py-3 text-sm outline-none transition-all placeholder-slate-300 text-gray-800 ${
+                className={`flex-1 border rounded-xl px-4 py-3 text-sm outline-hidden transition-all placeholder:text-slate-300 text-gray-800 ${
                   error ? 'border-red-300 bg-red-50 focus:ring-2 focus:ring-red-200' : 'border-slate-200 focus:border-blue-400 focus:ring-2 focus:ring-blue-100'
                 }`}
               />

@@ -4,7 +4,7 @@ const http = require("http");
 const https = require("https");
 const express = require("express");
 const rateLimit = require("express-rate-limit");
-const WebSocket = require("ws");
+const { WebSocket, WebSocketServer } = require("ws");
 const { networkInterfaces } = require("os");
 const { randomBytes } = require("crypto");
 
@@ -15,6 +15,39 @@ const KEY_FILE = "./app.example.com+3-key.pem";
 const useHttps = fs.existsSync(CERT_FILE) && fs.existsSync(KEY_FILE);
 
 const app = express();
+
+// ── Security headers ─────────────────────────────────────────
+// The React build has no inline scripts/styles, so a strict CSP works.
+// connect-src names the WS scheme explicitly because older browsers don't
+// treat 'self' as covering ws:/wss:.
+const HOST_RE = /^[a-zA-Z0-9.-]+(:\d{1,5})?$|^\[[0-9a-fA-F:.]+\](:\d{1,5})?$/;
+app.disable("x-powered-by");
+app.use((req, res, next) => {
+  const host = req.headers.host;
+  const wsSrc =
+    host && HOST_RE.test(host) ? ` ${useHttps ? "wss" : "ws"}://${host}` : "";
+  res.set({
+    "Content-Security-Policy": [
+      "default-src 'self'",
+      "script-src 'self'",
+      "style-src 'self'",
+      "img-src 'self' data:",
+      `connect-src 'self'${wsSrc}`,
+      "object-src 'none'",
+      "base-uri 'none'",
+      "form-action 'none'",
+      "frame-ancestors 'none'",
+    ].join("; "),
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy":
+      "camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=(), usb=()",
+  });
+  next();
+});
 
 // ── Rate limiting ─────────────────────────────────────────────
 const limiterDefault = rateLimit({
@@ -95,28 +128,96 @@ const server = useHttps
     )
   : http.createServer(app);
 
-const wss = new WebSocket.Server({ server });
-
 const sessions = Object.create(null); // null prototype prevents prototype pollution
 const MAX_PEERS = 5;
 const PEER_ID_RE = /^[a-f0-9]{6}$/;
 const SESSION_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 
-wss.on("connection", (ws, req) => {
+// Signaling limits: SDP offers are a few KB, so 64 KiB is generous.
+const MAX_MSG_BYTES = 64 * 1024;
+const MSG_WINDOW_MS = 10_000;
+const MAX_MSGS_PER_WINDOW = 300; // covers ICE candidate bursts across 4 peers
+
+const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MSG_BYTES });
+
+// Only same-origin pages may open the signaling socket (blocks cross-site
+// WebSocket hijacking from any other site the user has open).
+function isSameOrigin(req) {
+  const { origin, host } = req.headers;
+  if (!origin || !host) return false;
+  try {
+    const u = new URL(origin);
+    return (
+      u.protocol === (useHttps ? "https:" : "http:") &&
+      u.host.toLowerCase() === host.toLowerCase()
+    );
+  } catch {
+    return false;
+  }
+}
+
+function rejectUpgrade(socket, status) {
+  socket.end(
+    `HTTP/1.1 ${status} ${http.STATUS_CODES[status]}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`,
+  );
+}
+
+server.on("upgrade", (req, socket, head) => {
+  socket.on("error", () => socket.destroy());
+
   const ip = req.socket.remoteAddress || "unknown";
+  if (!allowWsConnection(ip)) return rejectUpgrade(socket, 429);
+  if (!isSameOrigin(req)) return rejectUpgrade(socket, 403);
 
-  if (!allowWsConnection(ip)) {
-    ws.close(1008, "Rate limit exceeded");
-    return;
+  const sessionId = new URL(req.url, "http://x").searchParams.get("session_id");
+  if (!sessionId || !SESSION_ID_RE.test(sessionId))
+    return rejectUpgrade(socket, 400);
+
+  wss.handleUpgrade(req, socket, head, (ws) =>
+    wss.emit("connection", ws, req, sessionId),
+  );
+});
+
+// Clients may only send offer/answer/candidate to one named peer. The message
+// is rebuilt from known fields, so nothing else (e.g. a forged "peer_left")
+// can ever be relayed.
+function sanitizeSignal(data) {
+  if (!data || typeof data !== "object") return null;
+  if (typeof data.to !== "string" || !PEER_ID_RE.test(data.to)) return null;
+
+  switch (data.type) {
+    case "offer":
+    case "answer": {
+      const desc = data[data.type];
+      if (!desc || desc.type !== data.type || typeof desc.sdp !== "string")
+        return null;
+      return { type: data.type, [data.type]: { type: desc.type, sdp: desc.sdp } };
+    }
+    case "candidate": {
+      const c = data.candidate;
+      if (!c || typeof c.candidate !== "string") return null;
+      return {
+        type: "candidate",
+        candidate: {
+          candidate: c.candidate,
+          sdpMid: typeof c.sdpMid === "string" ? c.sdpMid : null,
+          sdpMLineIndex: Number.isInteger(c.sdpMLineIndex)
+            ? c.sdpMLineIndex
+            : null,
+          usernameFragment:
+            typeof c.usernameFragment === "string" ? c.usernameFragment : null,
+        },
+      };
+    }
+    default:
+      return null;
   }
+}
 
-  const params = new URLSearchParams(req.url.split("?")[1]);
-  const sessionId = params.get("session_id");
-
-  if (!sessionId || !SESSION_ID_RE.test(sessionId)) {
-    ws.close(1008, "Invalid session ID");
-    return;
-  }
+wss.on("connection", (ws, _req, sessionId) => {
+  // Without a listener, a protocol error (e.g. oversized frame) would be an
+  // unhandled 'error' event and crash the whole process.
+  ws.on("error", () => {});
 
   if (!sessions[sessionId]) sessions[sessionId] = [];
 
@@ -145,26 +246,34 @@ wss.on("connection", (ws, req) => {
     `[${sessionId}] peer ${peerId} joined (${sessions[sessionId].length}/${MAX_PEERS})`,
   );
 
-  ws.on("message", (message) => {
+  let windowStart = Date.now();
+  let msgCount = 0;
+
+  ws.on("message", (raw, isBinary) => {
+    const now = Date.now();
+    if (now - windowStart > MSG_WINDOW_MS) {
+      windowStart = now;
+      msgCount = 0;
+    }
+    if (++msgCount > MAX_MSGS_PER_WINDOW) {
+      ws.close(1008, "Message rate limit exceeded");
+      return;
+    }
+    if (isBinary) return;
+
     let data;
     try {
-      data = JSON.parse(message);
+      data = JSON.parse(raw.toString());
     } catch {
       return;
     }
 
-    // Validate the `to` field if present — must be a known peer in this session
-    if (data.to !== undefined) {
-      if (!PEER_ID_RE.test(data.to)) return; // drop malformed target
-      const target = sessions[sessionId]?.find((p) => p.peerId === data.to);
-      if (target?.ws.readyState === WebSocket.OPEN)
-        target.ws.send(JSON.stringify({ ...data, from: peerId }));
-    } else {
-      sessions[sessionId]?.forEach((p) => {
-        if (p.peerId !== peerId && p.ws.readyState === WebSocket.OPEN)
-          p.ws.send(JSON.stringify({ ...data, from: peerId }));
-      });
-    }
+    const signal = sanitizeSignal(data);
+    if (!signal) return;
+
+    const target = sessions[sessionId]?.find((p) => p.peerId === data.to);
+    if (target?.ws.readyState === WebSocket.OPEN)
+      target.ws.send(JSON.stringify({ ...signal, from: peerId }));
   });
 
   ws.on("close", () => {

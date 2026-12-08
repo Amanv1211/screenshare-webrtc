@@ -44,7 +44,7 @@ export default function Controls({ micOn, camOn, sharing, onToggleMic, onToggleC
         <button
           onClick={onEnd}
           title="End call"
-          className="p-3.5 bg-red-500 hover:bg-red-600 active:bg-red-700 text-white rounded-full transition-colors shadow-sm shadow-red-200 ml-2"
+          className="p-3.5 bg-red-500 hover:bg-red-600 active:bg-red-700 text-white rounded-full transition-colors shadow-xs shadow-red-200 ml-2"
         >
           <PhoneOffIcon />
         </button>
