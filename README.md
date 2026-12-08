@@ -1,91 +1,118 @@
 # WebRTC Video Call — Screen Share, Video & Audio
 
-A peer-to-peer video calling app built with WebRTC and Node.js. Supports up to **5 users per room** with bidirectional video, audio, and screen sharing.
+A self-hosted, peer-to-peer video calling app built with WebRTC, Node.js and React. Each room holds up to **5 people** (configurable), with video, audio and screen sharing.
 
 ## Features
 
-- Multi-user rooms (up to 5 peers, mesh WebRTC)
-- Bidirectional video + audio
-- Screen sharing (works even without a camera)
-- Camera and mic optional — join audio-only or screen-share-only
-- Shareable room links (works over local network / Wi-Fi)
-- No external services — fully self-hosted
+- Multi-user rooms (full mesh: every person connects to every other)
+- Video, audio and screen sharing; camera and mic are optional
+- Shareable room links that work across your local network
+- No external services required; everything is configured through environment variables
+- Hardened signaling: origin checks, strict message validation, rate and size limits, CSP
 
-## Tech Stack
+## Tech stack
 
-- **Backend**: Node.js + Express + `ws` (WebSocket signaling server)
-- **Frontend**: Vanilla HTML/CSS/JS (no framework needed)
-- **Transport**: WebRTC (peer-to-peer), WSS for signaling
+| Part | Stack |
+|---|---|
+| Server | Node.js ≥ 20.19 (ES modules), Express 5, `ws` 8 for signaling |
+| Client | React 19, Vite 8, Tailwind CSS 4 |
+| Media | WebRTC, browser to browser; the server only relays connection setup messages |
 
-## Setup
-
-### 1. Install dependencies
+## Quick start
 
 ```bash
-npm install
+npm install          # server dependencies
+npm run build        # install + build the React client into client/dist
+npm start            # http://localhost:3000
 ```
 
-### 2. SSL certificate (required for camera/mic access)
-
-WebRTC requires HTTPS. Generate a local cert with [mkcert](https://github.com/FiloSottile/mkcert):
+Development:
 
 ```bash
-# Install mkcert
+npm run dev          # server with auto-restart on changes
+npm test             # server unit + integration tests
+```
+
+Changes under `client/src` need `npm run build` before the server will serve them.
+
+## HTTPS (needed for other devices)
+
+Browsers only allow camera and mic on `https://` pages or on `http://localhost`. To join from other devices, create a local certificate with [mkcert](https://github.com/FiloSottile/mkcert):
+
+```bash
 sudo apt install mkcert
 mkcert -install
 mkcert localhost 127.0.0.1 <your-local-ip>
 ```
 
-Rename the generated files to match what `server.js` expects:
+Either rename the files to `app.example.com+3.pem` and `app.example.com+3-key.pem` in the project root, or point `TLS_CERT` and `TLS_KEY` at them. When both files exist the server switches to HTTPS automatically. Each device has to accept the certificate once (**Advanced → Proceed**).
 
-```
-app.example.com+3.pem       ← certificate
-app.example.com+3-key.pem   ← private key
-```
+## Configuration
 
-Or edit `server.js` lines 8–9 to point to your cert files.
+All settings are optional. Set them as environment variables or copy [.env.example](.env.example) to `.env`.
 
-### 3. Run
+| Variable | Default | Meaning |
+|---|---|---|
+| `PORT` | `3000` | Port to listen on |
+| `HOST` | `0.0.0.0` | Interface to bind to (`127.0.0.1` = this machine only) |
+| `TLS_CERT`, `TLS_KEY` | `app.example.com+3*.pem` | Certificate and key; HTTPS turns on when both exist |
+| `MAX_PEERS` | `5` | People per room (2–10) |
+| `ICE_SERVERS` | Google STUN | JSON array of STUN/TURN servers given to browsers |
+| `ALLOWED_ORIGINS` | same origin | Comma-separated public origins allowed to open the signaling socket (set this behind a proxy) |
+| `TRUST_PROXY` | `0` | Number of reverse-proxy hops to trust for client IPs |
 
-```bash
-node server.js
-```
-
-Server starts on `https://localhost:3000`.
+Invalid values stop the server at startup with a clear message.
 
 ## Usage
 
-1. Open `https://localhost:3000` in your browser
-2. Click **"Advanced → Proceed"** to accept the self-signed certificate
-3. Click **Create New Room** — a shareable link is generated
-4. Send the link to others (works on the same Wi-Fi network)
-5. Everyone opens the link, accepts the certificate warning, then clicks **Join Call**
-
-> **Other devices on your network:** use the IP link shown on the home page, e.g. `https://192.168.x.x:3000/room?session_id=abc123`. Each device needs to accept the SSL certificate once.
-
-## Controls
+1. Open the app and click **Create New Room**.
+2. Share the link. It uses your LAN IP so others on the same network can open it.
+3. Everyone clicks **Join Call**.
 
 | Button | Action |
 |---|---|
-| Join Call | Get camera/mic and enter the room |
-| 🎤 Mic | Mute / unmute microphone |
-| 📷 Cam | Turn camera on / off |
-| 🖥 Share Screen | Share your screen (replaces camera feed for others) |
-| End Call | Leave the room |
+| Mic | Mute / unmute |
+| Camera | Camera on / off |
+| Share screen | Send your screen instead of your camera |
+| End call | Leave the room |
 
-## Folder Structure
+## Project structure
 
 ```
-├── server.js          — WebSocket signaling server + static file serving
-├── home.html          — Landing page (create / join rooms)
-├── room.html          — Call room (video, audio, screen share)
-├── index.html         — Redirect to home
-├── package.json
-└── *.pem              — SSL certificate files (not committed)
+server/
+  index.js              entry point: config, startup, graceful shutdown
+  config.js             environment variables → validated, frozen config
+  create-server.js      wires HTTP app, signaling, room store and hub together
+  http/app.js           Express: /healthz, /api/*, static client build
+  http/security-headers.js
+  signaling/attach.js   WebSocket upgrade checks and connection lifecycle
+  signaling/protocol.js wire protocol and message validation
+  signaling/local-hub.js  delivers messages to sockets in this process
+  rooms/memory-store.js room membership (async RoomStore interface)
+  lib/                  rate limiter, network helpers
+  test/                 node:test unit and integration tests
+client/src/
+  lib/peer-mesh.js      RTCPeerConnection per peer, perfect negotiation
+  lib/signaling.js      WebSocket client and message validation
+  lib/api.js            HTTP API calls
+  hooks/useCall.js      call state for React (join, mute, share, leave)
+  components/, pages/   UI only
 ```
 
-## Notes
+### HTTP API
 
-- `.pem` cert files are excluded from git (see `.gitignore`) — generate your own locally
-- Max 5 peers per room (mesh: each peer connects to every other peer)
-- TURN server not included — works on local network; for internet calls add a TURN server to the `ICE_SERVERS` config in `room.html`
+| Route | Returns |
+|---|---|
+| `GET /healthz` | `{ "status": "ok" }`, for load balancers (not rate limited) |
+| `GET /api/config` | `{ iceServers }` for the browser |
+| `GET /api/info` | `{ localIp, port }` for building LAN share links |
+| `GET /api/new-room` | `{ roomId }` |
+
+The signaling protocol is documented in [server/signaling/protocol.js](server/signaling/protocol.js).
+
+## Scaling notes
+
+- **More rooms on one machine:** the server only relays small setup messages (no media), so a single process can handle many rooms.
+- **Several server instances:** the signaling code depends on two small interfaces, the room store (`join` / `leave` / `stats`) and the hub (`register` / `unregister` / `send`). Implement both on a shared backend such as Redis and pass them to `createServer(config, { rooms, hub })`. No other code needs to change. Put the instances behind a load balancer that supports WebSockets, and set `ALLOWED_ORIGINS` and `TRUST_PROXY`.
+- **Bigger rooms:** in a full mesh each person uploads their video once per other person, so it tops out at around 5–6 people. Larger rooms need a media server (SFU) such as mediasoup or LiveKit.
+- **Calls across the internet:** add a TURN server to `ICE_SERVERS`. Without one, calls between restrictive networks will fail.

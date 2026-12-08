@@ -1,0 +1,34 @@
+import { isRoomId } from './ids'
+
+export const DEFAULT_ICE_SERVERS = [{ urls: 'stun:stun.l.google.com:19302' }]
+
+async function getJson(url) {
+  const res = await fetch(url)
+  if (!res.ok) throw new Error(`${url} responded ${res.status}`)
+  return res.json()
+}
+
+/** LAN address of the server, for share links that work on other devices. */
+export const fetchServerInfo = () => getJson('/api/info')
+
+/** ICE (STUN/TURN) servers configured on the server. */
+export async function fetchIceServers() {
+  try {
+    const { iceServers } = await getJson('/api/config')
+    return Array.isArray(iceServers) && iceServers.length ? iceServers : DEFAULT_ICE_SERVERS
+  } catch {
+    return DEFAULT_ICE_SERVERS
+  }
+}
+
+export async function createRoomId() {
+  const { roomId } = await getJson('/api/new-room')
+  if (!isRoomId(roomId)) throw new Error('Server returned an invalid room ID')
+  return roomId
+}
+
+/** Share link for a room, preferring the LAN host when known. */
+export function roomUrl(roomId, host = window.location.host) {
+  const params = new URLSearchParams({ session_id: roomId })
+  return `${window.location.protocol}//${host}/room?${params}`
+}

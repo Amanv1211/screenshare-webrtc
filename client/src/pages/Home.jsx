@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
-
-const ROOM_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/
+import { createRoomId, fetchServerInfo, roomUrl } from '../lib/api'
+import { isRoomId } from '../lib/ids'
 
 export default function Home() {
   const [serverHost, setServerHost] = useState(window.location.host)
@@ -11,25 +11,20 @@ export default function Home() {
   const [error, setError] = useState('')
 
   useEffect(() => {
-    fetch('/api/info')
-      .then(r => r.json())
+    fetchServerInfo()
       .then(({ localIp, port }) => {
         if (localIp !== 'localhost') setServerHost(`${localIp}:${port}`)
       })
       .catch(() => {})
   }, [])
 
-  function roomUrl(id) {
-    const params = new URLSearchParams({ session_id: id })
-    return `${window.location.protocol}//${serverHost}/room?${params}`
-  }
-
   async function createRoom() {
     setCreating(true)
+    setError('')
     try {
-      const { roomId } = await fetch('/api/new-room').then(r => r.json())
-      if (!ROOM_ID_RE.test(roomId)) return
-      setShareUrl(roomUrl(roomId))
+      setShareUrl(roomUrl(await createRoomId(), serverHost))
+    } catch {
+      setError('Could not create a room — please try again')
     } finally {
       setCreating(false)
     }
@@ -38,8 +33,8 @@ export default function Home() {
   function joinRoom() {
     const id = joinInput.trim()
     if (!id) { setError('Enter a room code'); return }
-    if (!ROOM_ID_RE.test(id)) { setError('Invalid room code'); return }
-    window.location.href = roomUrl(id)
+    if (!isRoomId(id)) { setError('Invalid room code'); return }
+    window.location.href = roomUrl(id, serverHost)
   }
 
   async function copyLink() {
@@ -140,10 +135,12 @@ export default function Home() {
 
         </div>
 
-        {/* SSL note */}
-        <p className="mt-5 text-center text-xs text-slate-400 leading-relaxed px-4">
-          Self-signed SSL — click <span className="font-medium text-slate-500">Advanced → Proceed</span> once per device to allow camera & mic.
-        </p>
+        {/* SSL note — only relevant when serving the self-signed cert */}
+        {window.location.protocol === 'https:' && (
+          <p className="mt-5 text-center text-xs text-slate-400 leading-relaxed px-4">
+            Self-signed SSL — click <span className="font-medium text-slate-500">Advanced → Proceed</span> once per device to allow camera & mic.
+          </p>
+        )}
       </div>
     </div>
   )
