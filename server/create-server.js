@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import http from "node:http";
 import https from "node:https";
 import { createApp } from "./http/app.js";
+import { redirectPlainHttp } from "./http/plain-redirect.js";
 import { attachSignaling } from "./signaling/attach.js";
 import { LocalHub } from "./signaling/local-hub.js";
 import { MemoryRoomStore } from "./rooms/memory-store.js";
@@ -26,6 +27,8 @@ export function createServer(
   });
   const app = createApp(config, { roomLinks });
   const server = config.tls ? https.createServer(config.tls, app) : http.createServer(app);
+  // Over TLS, a plain http:// visit to the same port gets a redirect to https://.
+  const plain = config.tls ? redirectPlainHttp(server) : null;
   const signaling = attachSignaling(server, { config, rooms, hub, roomLinks, log });
 
   return {
@@ -52,6 +55,7 @@ export function createServer(
      */
     async close(graceMs = 1000) {
       const closed = new Promise((resolve) => server.close(() => resolve()));
+      plain?.closePending();
       server.closeIdleConnections();
       await signaling.close(graceMs);
       server.closeAllConnections();
