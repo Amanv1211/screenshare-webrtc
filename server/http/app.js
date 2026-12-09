@@ -57,8 +57,9 @@ export function createApp(config, { roomLinks }) {
 
   // A signed, expiring link to a new room (see rooms/room-links.js).
   app.get("/api/new-room", newRoomLimiter, (req, res) => {
-    const { token, expiresAt } = roomLinks.issue();
-    res.set("Cache-Control", "no-store").json({ room: token, expiresAt });
+    const { token, roomId, expiresAt } = roomLinks.issue();
+    // hostKey: lets the creator's browser remove people (see attach.js).
+    res.set("Cache-Control", "no-store").json({ room: token, expiresAt, hostKey: roomLinks.hostKey(roomId) });
   });
 
   const indexFile = path.join(config.distDir, "index.html");

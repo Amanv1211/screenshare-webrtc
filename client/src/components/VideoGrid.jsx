@@ -1,7 +1,8 @@
 import VideoTile from './VideoTile'
 import { PeopleIcon } from './icons'
 
-export default function VideoGrid({ participants }) {
+/** onRemove: given only when we are the host. */
+export default function VideoGrid({ participants, onRemove }) {
   if (participants.length === 0) {
     return (
       <div className="h-full flex flex-col items-center justify-center gap-3 text-center">
@@ -18,8 +19,8 @@ export default function VideoGrid({ participants }) {
     // One column on phones (side-by-side tiles would make a shared screen
     // unreadably small), two on wider screens; rows share the height.
     <div className={`grid grid-cols-1 auto-rows-fr ${participants.length > 1 ? 'sm:grid-cols-2' : ''} gap-3 h-full`}>
-      {participants.map(({ peerId, stream, state }) => (
-        <VideoTile key={peerId} stream={stream} peerId={peerId} state={state} />
+      {participants.map(({ peerId, stream, state, host }) => (
+        <VideoTile key={peerId} stream={stream} peerId={peerId} state={state} host={host} onRemove={onRemove} />
       ))}
     </div>
   )

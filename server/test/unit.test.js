@@ -137,3 +137,19 @@ test("loadConfig applies defaults and rejects bad values", () => {
   assert.throws(() => loadConfig({ WS_CONNECTIONS_PER_MIN: "0" }), /WS_CONNECTIONS_PER_MIN/);
   assert.throws(() => loadConfig({ API_PER_MIN: "lots" }), /API_PER_MIN/);
 });
+
+test("host keys: per room, per secret, and never accepted malformed", () => {
+  const links = createRoomLinks({ secret: "s".repeat(40), ttlSeconds: 60 });
+  const other = createRoomLinks({ secret: "t".repeat(40), ttlSeconds: 60 });
+  const a = links.issue().roomId;
+  const b = links.issue().roomId;
+  const key = links.hostKey(a);
+  assert.match(key, /^[A-Za-z0-9_-]{43}$/);
+  assert.equal(links.isHostKey(a, key), true);
+  assert.equal(links.isHostKey(b, key), false, "another room's key");
+  assert.equal(other.isHostKey(a, key), false, "another server's secret");
+  for (const bad of [undefined, null, "", "x", key + "A", key.slice(1), 42]) assert.equal(links.isHostKey(a, bad), false);
+  // A host key is never a valid room link signature (different message).
+  const link = links.issue();
+  assert.notEqual(links.hostKey(link.roomId), link.token.split(".")[2]);
+});

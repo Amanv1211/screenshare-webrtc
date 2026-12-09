@@ -2,6 +2,7 @@ import { useState } from 'react'
 import Controls from '../components/Controls'
 import JoinDialog from '../components/JoinDialog'
 import LocalPreview from '../components/LocalPreview'
+import RemovedDialog from '../components/RemovedDialog'
 import RoomHeader from '../components/RoomHeader'
 import Toast from '../components/Toast'
 import VideoGrid from '../components/VideoGrid'
@@ -18,16 +19,17 @@ export default function Room() {
   const call = useCall(roomLink, { notify })
 
   const joined = call.phase === 'joined'
+  const removed = call.phase === 'removed'
   const participantCount = call.participants.length + (joined ? 1 : 0)
 
   return (
     // h-dvh: the visible height on phones, where h-screen (100vh) is taller
     // than the screen and pushes the controls under the browser's toolbar.
     <div className="h-dvh flex flex-col bg-slate-900 relative overflow-hidden">
-      <RoomHeader roomId={shortId} participantCount={participantCount} />
+      <RoomHeader roomId={shortId} participantCount={participantCount} isHost={joined && call.isHost} />
 
       <main className="flex-1 p-4 overflow-hidden relative">
-        <VideoGrid participants={call.participants} />
+        <VideoGrid participants={call.participants} onRemove={call.isHost ? call.kick : undefined} />
         {joined && <LocalPreview stream={call.previewStream} showCamOff={!call.camOn && !call.sharing} />}
       </main>
 
@@ -46,7 +48,8 @@ export default function Room() {
 
       {toast && <Toast message={toast} />}
 
-      {!joined && <JoinDialog roomId={shortId} joining={call.phase === 'joining'} onJoin={call.join} />}
+      {!joined && !removed && <JoinDialog roomId={shortId} joining={call.phase === 'joining'} onJoin={call.join} />}
+      {removed && <RemovedDialog />}
     </div>
   )
 }

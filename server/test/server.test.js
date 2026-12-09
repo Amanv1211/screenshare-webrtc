@@ -116,14 +116,14 @@ test("WS: only links this server signed, and only until they expire", async () =
 test("WS: join/leave flow and sanitized relay", async () => {
   const a = await connect(link("room-relay"));
   const initA = await a.next();
-  assert.deepEqual(initA, { type: "init", peerId: initA.peerId, peers: [], link: initA.link });
+  assert.deepEqual(initA, { type: "init", peerId: initA.peerId, peers: [], link: initA.link, hosts: [] });
   const renewed = app.roomLinks.verify(initA.link);
   assert.ok(renewed.ok && renewed.roomId === app.roomLinks.verify(link("room-relay")).roomId, "init carries a fresh link to the same room");
 
   const b = await connect(link("room-relay"));
   const initB = await b.next();
   assert.deepEqual(initB.peers, [initA.peerId]);
-  assert.deepEqual(await a.next(), { type: "peer_joined", peerId: initB.peerId });
+  assert.deepEqual(await a.next(), { type: "peer_joined", peerId: initB.peerId, host: false });
 
   // Forged server messages are dropped; a valid offer is rebuilt and tagged.
   b.ws.send(JSON.stringify({ type: "peer_left", peerId: initB.peerId }));
@@ -155,12 +155,65 @@ test("WS: enforces room capacity", async () => {
   await Promise.all(peers.map((p) => p.closed));
 });
 
+test("host: only the room's creator can remove people, and a removed browser stays out", async () => {
+  // The creator gets the host key with the new room; the shared link doesn't carry it.
+  const res = await (await fetch(`${origin}/api/new-room`)).json();
+  const roomId = app.roomLinks.verify(res.room).roomId;
+  assert.ok(app.roomLinks.isHostKey(roomId, res.hostKey), "new-room returns this room's host key");
+  assert.ok(!res.room.includes(res.hostKey), "the share link doesn't contain it");
+  const as = (client, hostKey) => `${res.room}&client=${client}` + (hostKey ? `&host_key=${hostKey}` : "");
+  const clientA = "A".repeat(22), clientB = "B".repeat(22), clientC = "C".repeat(22);
+
+  const host = await connect(as(clientA, res.hostKey));
+  const hostInit = await host.next();
+  assert.deepEqual(hostInit.hosts, [hostInit.peerId], "the creator is the host");
+
+  const guest = await connect(as(clientB));
+  const guestInit = await guest.next();
+  assert.deepEqual(guestInit.hosts, [hostInit.peerId], "everyone learns who the host is");
+  assert.deepEqual(await host.next(), { type: "peer_joined", peerId: guestInit.peerId, host: false });
+
+  // A forged host key is just a guest.
+  const forger = await connect(as(clientC, "x".repeat(43)));
+  const forgerInit = await forger.next();
+  assert.deepEqual(forgerInit.hosts, [hostInit.peerId]);
+  await host.next(); await guest.next(); // peer_joined for the forger
+
+  // Guests can't remove anyone, including the host.
+  forger.ws.send(JSON.stringify({ type: "kick", peerId: hostInit.peerId }));
+  guest.ws.send(JSON.stringify({ type: "kick", peerId: forgerInit.peerId }));
+  await sleep(100);
+  assert.equal(host.inbox.length + guest.inbox.length + forger.inbox.length, 0, "nothing happened");
+
+  // The host removes the guest: told why, socket closed (no retry), others told it left.
+  host.ws.send(JSON.stringify({ type: "kick", peerId: guestInit.peerId }));
+  assert.deepEqual(await guest.next(), { type: "kicked", message: "The host removed you from this call." });
+  assert.equal(await guest.closed, 1008);
+  assert.deepEqual(await host.next(), { type: "peer_left", peerId: guestInit.peerId });
+  assert.deepEqual(await forger.next(), { type: "peer_left", peerId: guestInit.peerId });
+
+  // The same browser can't come back with the link...
+  const again = await connect(as(clientB));
+  assert.deepEqual(await again.next(), { type: "kicked", message: "The host removed you from this call." });
+  assert.equal(await again.closed, 1008);
+  // ...but the host can always rejoin (e.g. after a reload), even from a removed browser id.
+  host.ws.close();
+  await host.closed;
+  await forger.next(); // peer_left for the host
+  const hostBack = await connect(as(clientB, res.hostKey));
+  assert.deepEqual((await hostBack.next()).hosts.length, 1);
+
+  hostBack.ws.close();
+  forger.ws.close();
+  await Promise.all([hostBack.closed, forger.closed]);
+});
+
 test("WS: heartbeat drops a client that stops answering pings", async () => {
   const live = await connect(link("room-heartbeat"));
   await live.next(); // init
   const ghost = await connect(link("room-heartbeat"), { origin }, { autoPong: false });
   const ghostId = (await ghost.next()).peerId;
-  assert.deepEqual(await live.next(), { type: "peer_joined", peerId: ghostId });
+  assert.deepEqual(await live.next(), { type: "peer_joined", peerId: ghostId, host: false });
 
   // Terminated after missing a pong: the other peer is told it left.
   assert.equal(await ghost.closed, 1006);

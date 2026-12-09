@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { fetchIceServers, roomUrl } from '../lib/api'
+import { clientId, hostKeyFor } from '../lib/identity'
 import { isRoomLinkExpired, parseRoomLink } from '../lib/ids'
 import { getLocalMedia, getScreen, shareUnavailableReason } from '../lib/media'
 import { appPath } from '../lib/paths'
@@ -16,7 +17,7 @@ const stopTracks = (stream) => stream?.getTracks().forEach((t) => t.stop())
  * @param {{ notify: (message: string) => void }} options
  */
 export function useCall(roomLink, { notify }) {
-  const [phase, setPhase] = useState('lobby') // lobby → joining → joined
+  const [phase, setPhase] = useState('lobby') // lobby → joining → joined (→ removed by the host)
   const [localStream, setLocalStream] = useState(null)
   const [screenStream, setScreenStream] = useState(null)
   const [micOn, setMicOn] = useState(false)
@@ -26,6 +27,8 @@ export function useCall(roomLink, { notify }) {
   const [peerIds, setPeerIds] = useState([])
   const [remoteStreams, setRemoteStreams] = useState({}) // peerId → MediaStream
   const [peerStates, setPeerStates] = useState({}) // peerId → RTCPeerConnectionState
+  const [myPeerId, setMyPeerId] = useState(null)
+  const [hostIds, setHostIds] = useState([]) // who may remove people (the room's creator)
 
   const meshRef = useRef(null)
   const signalingRef = useRef(null)
@@ -88,6 +91,9 @@ export function useCall(roomLink, { notify }) {
       let wasConnected = false
       let refused = false // the server said why (e.g. room full); keep that message
       signaling = new SignalingClient(roomLink, {
+        // Present only in the browser that created the room: makes us host.
+        hostKey: hostKeyFor(parseRoomLink(roomLink).roomId),
+        clientId: clientId(),
         onStatus: (status) => {
           // Never got in at all: on https that's usually the certificate
           // (Safari won't connect to one that was only clicked through).
@@ -113,14 +119,30 @@ export function useCall(roomLink, { notify }) {
               mesh.removeAllPeers()
               msg.peers.forEach((id) => mesh.addPeer(id, false))
               setPeerIds(msg.peers)
+              setMyPeerId(msg.peerId)
+              setHostIds(msg.hosts)
               break
             case 'peer_joined':
               mesh.addPeer(msg.peerId, true)
               setPeerIds((prev) => (prev.includes(msg.peerId) ? prev : [...prev, msg.peerId]))
+              if (msg.host) setHostIds((prev) => [...prev, msg.peerId])
               break
             case 'peer_left':
               mesh.removePeer(msg.peerId)
               setPeerIds((prev) => prev.filter((id) => id !== msg.peerId))
+              setHostIds((prev) => prev.filter((id) => id !== msg.peerId))
+              break
+            case 'kicked':
+              // The host removed us. The server closes the socket (no retry);
+              // leaving the 'joined' phase tears down the calls (see cleanup).
+              refused = true
+              stopTracks(localRef.current)
+              stopTracks(screenRef.current)
+              localRef.current = null
+              screenRef.current = null
+              setLocalStream(null)
+              setScreenStream(null)
+              setPhase('removed')
               break
             case 'link': break
             case 'error': refused = true; notifyRef.current(msg.message); break
@@ -141,6 +163,8 @@ export function useCall(roomLink, { notify }) {
       signalingRef.current = null
       setPeerIds([])
       setPeerStates({})
+      setMyPeerId(null)
+      setHostIds([])
     }
   }, [roomLink, inCall])
 
@@ -189,6 +213,11 @@ export function useCall(roomLink, { notify }) {
     meshRef.current?.setScreenTrack(track)
   }, [stopShare])
 
+  /** Host only: remove someone from the call (the server checks we're host). */
+  const kick = useCallback((peerId) => {
+    signalingRef.current?.send({ type: 'kick', peerId })
+  }, [])
+
   const leave = useCallback(() => {
     stopTracks(localRef.current)
     stopTracks(screenRef.current)
@@ -204,9 +233,11 @@ export function useCall(roomLink, { notify }) {
     sharing: screenStream !== null,
     shareUnavailable: shareUnavailableReason(), // null, or why not (phone / not https)
     previewStream: screenStream ?? localStream,
+    isHost: myPeerId !== null && hostIds.includes(myPeerId),
     // Everyone else in the room; `stream` is null until (unless) they send media.
     participants: peerIds.map((peerId) => ({
       peerId,
+      host: hostIds.includes(peerId),
       stream: remoteStreams[peerId] ?? null,
       state: peerStates[peerId] ?? 'new',
     })),
@@ -214,6 +245,7 @@ export function useCall(roomLink, { notify }) {
     toggleMic,
     toggleCam,
     toggleShare,
+    kick,
     leave,
   }
 }

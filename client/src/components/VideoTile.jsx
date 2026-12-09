@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMediaStream } from '../hooks/useMediaStream'
-import { MicIcon, PeopleIcon } from './icons'
+import { MicIcon, PeopleIcon, RemoveUserIcon, StarIcon } from './icons'
 
 /** Which kinds of track `stream` carries; follows tracks added/removed later. */
 function useTrackKinds(stream) {
@@ -34,10 +34,21 @@ function statusText(state, audio) {
   return 'Connecting…'
 }
 
-export default function VideoTile({ stream, peerId, state }) {
+/**
+ * @param {{ stream, peerId, state, host?: boolean,
+ *           onRemove?: (peerId: string) => void }} props
+ *   host: this participant is the room's host (badge).
+ *   onRemove: given only when we are the host; shows the Remove button.
+ */
+export default function VideoTile({ stream, peerId, state, host = false, onRemove }) {
   const { ref: videoRef, soundBlocked } = useMediaStream(stream)
   const tileRef = useRef(null)
   const { video, audio } = useTrackKinds(stream)
+
+  const confirmRemove = () => {
+    if (window.confirm(`Remove ${peerId} from the call?\n\nThey'll be disconnected and can't rejoin this room from the same browser.`))
+      onRemove(peerId)
+  }
 
   const toggleFullscreen = () => {
     if (document.fullscreenElement) document.exitFullscreen()
@@ -70,6 +81,16 @@ export default function VideoTile({ stream, peerId, state }) {
           </svg>
         </button>
       )}
+      {onRemove && !host && (
+        // Always visible (no hover on phones); the host confirms before it happens.
+        <button
+          onClick={confirmRemove}
+          title="Remove from call"
+          className="absolute top-3 left-3 z-10 flex items-center gap-1.5 bg-black/50 hover:bg-red-600 text-white text-xs font-medium px-2.5 py-1.5 rounded-lg transition-colors"
+        >
+          <RemoveUserIcon className="w-4 h-4" /> Remove
+        </button>
+      )}
       {!video && (
         <div className="flex flex-col items-center gap-2 text-center px-4">
           <div className="w-16 h-16 bg-slate-700 rounded-full flex items-center justify-center">
@@ -85,8 +106,13 @@ export default function VideoTile({ stream, peerId, state }) {
           <MicIcon className="w-4 h-4" /> Tap to turn on sound
         </button>
       )}
-      <div className="absolute bottom-3 left-3 bg-black/40 backdrop-blur-xs text-white text-xs px-2 py-1 rounded-lg font-mono">
-        {peerId}
+      <div className="absolute bottom-3 left-3 flex items-center gap-1.5 bg-black/40 backdrop-blur-xs text-white text-xs px-2 py-1 rounded-lg">
+        <span className="font-mono">{peerId}</span>
+        {host && (
+          <span className="flex items-center gap-1 text-amber-300 font-semibold">
+            <StarIcon className="w-3.5 h-3.5" /> Host
+          </span>
+        )}
       </div>
     </div>
   )

@@ -23,11 +23,15 @@ export async function fetchIceServers() {
   }
 }
 
-/** A new room; returns its signed, expiring link. */
+/**
+ * A new room: its signed, expiring link, and the host key that lets this
+ * browser remove people from it (kept here, never shared).
+ * @returns {Promise<{ room: string, hostKey: string | undefined }>}
+ */
 export async function createRoom() {
-  const { room } = await getJson('api/new-room')
+  const { room, hostKey } = await getJson('api/new-room')
   if (!parseRoomLink(room)) throw new Error('Server returned an invalid room link')
-  return room
+  return { room, hostKey }
 }
 
 /** Share link for a room, preferring the LAN host when known. */

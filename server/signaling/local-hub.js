@@ -29,6 +29,11 @@ export class LocalHub {
     return true;
   }
 
+  /** Close one peer's socket (e.g. removed by the host). */
+  disconnect(roomId, peerId, code, reason) {
+    this.#sockets.get(this.#key(roomId, peerId))?.close(code, reason);
+  }
+
   closeAll(code, reason) {
     for (const ws of this.#sockets.values()) ws.close(code, reason);
   }

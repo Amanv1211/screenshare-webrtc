@@ -2,7 +2,7 @@ import { isPeerId, parseRoomLink } from './ids'
 import { appPath } from './paths'
 
 // Messages the server itself sends; these never carry `from`.
-const SERVER_TYPES = new Set(['init', 'peer_joined', 'peer_left', 'link', 'error'])
+const SERVER_TYPES = new Set(['init', 'peer_joined', 'peer_left', 'link', 'error', 'kicked'])
 // Messages relayed from another peer; the server always stamps `from`.
 const RELAY_TYPES = new Set(['offer', 'answer', 'candidate'])
 
@@ -17,15 +17,17 @@ export function parseMessage(raw) {
 
   if (SERVER_TYPES.has(msg.type)) {
     if (msg.from !== undefined) return null
-    if (msg.type === 'error') return typeof msg.message === 'string' ? msg : null
+    if (msg.type === 'error' || msg.type === 'kicked') return typeof msg.message === 'string' ? msg : null
     // A renewed link for the room we're in (see server/signaling/attach.js).
     if (msg.type === 'link') return parseRoomLink(msg.link) ? msg : null
     if (!isPeerId(msg.peerId)) return null
     if (msg.type === 'init') {
       const peers = Array.isArray(msg.peers) ? msg.peers.filter(isPeerId) : []
+      const hosts = Array.isArray(msg.hosts) ? msg.hosts.filter(isPeerId) : []
       const { link, ...rest } = msg
-      return parseRoomLink(link) ? { ...rest, peers, link } : { ...rest, peers }
+      return parseRoomLink(link) ? { ...rest, peers, hosts, link } : { ...rest, peers, hosts }
     }
+    if (msg.type === 'peer_joined') return { ...msg, host: msg.host === true }
     return msg
   }
   if (RELAY_TYPES.has(msg.type)) return isPeerId(msg.from) ? msg : null
@@ -63,10 +65,16 @@ export class SignalingClient {
   #retryTimer = null
   #stopped = false
 
-  constructor(roomLink, { onMessage, onStatus }) {
+  /**
+   * @param {{ onMessage, onStatus?, hostKey?: string | null, clientId?: string | null }} options
+   *   hostKey: makes us the room's host; clientId: this browser's id.
+   */
+  constructor(roomLink, { onMessage, onStatus, hostKey = null, clientId = null }) {
     const url = new URL(appPath(), window.location.href)
     url.protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
     url.searchParams.set('session_id', roomLink)
+    if (hostKey) url.searchParams.set('host_key', hostKey)
+    if (clientId) url.searchParams.set('client', clientId)
     this.#url = url
     this.#roomId = parseRoomLink(roomLink)?.roomId
     this.#onMessage = onMessage

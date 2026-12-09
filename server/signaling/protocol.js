@@ -4,12 +4,17 @@ import { PEER_ID_RE } from "../rooms/ids.js";
  * Wire protocol.
  *
  * Server → client (never carry `from`):
- *   { type: "init", peerId, peers, link }  you joined; `peers` are already in the room
+ *   { type: "init", peerId, peers, link, hosts }  you joined; `peers` are already in the
+ *                                      room; `hosts` are the peer ids that may remove people
  *   { type: "link", link }             a renewed signed link for this room (sent
  *                                      periodically, so long meetings outlast it)
- *   { type: "peer_joined", peerId }
+ *   { type: "peer_joined", peerId, host }
  *   { type: "peer_left", peerId }
  *   { type: "error", message }
+ *   { type: "kicked", message }        the host removed you; the socket closes (1008)
+ *
+ * Client → server (host only, handled by the server itself):
+ *   { type: "kick", peerId }           remove a participant from the room
  *
  * Client → server → one peer (server adds `from`):
  *   { type: "offer" | "answer", to, offer | answer: { type, sdp } }

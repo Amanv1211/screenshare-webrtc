@@ -12,6 +12,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
  * All parts are URL-safe, so the whole link fits in `?session_id=`.
  */
 export const ROOM_LINK_RE = /^([A-Za-z0-9_-]{22})\.(\d{1,12})\.([A-Za-z0-9_-]{43})$/;
+export const HOST_KEY_RE = /^[A-Za-z0-9_-]{43}$/;
 
 /** @param {{ secret: string | Buffer, ttlSeconds: number }} options */
 export function createRoomLinks({ secret, ttlSeconds }) {
@@ -32,6 +33,24 @@ export function createRoomLinks({ secret, ttlSeconds }) {
       const exp = Math.floor(now / 1000) + ttlSeconds;
       const body = `${roomId}.${exp}`;
       return { token: `${body}.${sign(body)}`, roomId, expiresAt: exp * 1000 };
+    },
+
+    /**
+     * The room's host key: proof of having created the room. Only the
+     * creator gets it (from /api/new-room); it never appears in the shared
+     * link. Like links it's an HMAC, so nothing is stored, and it never
+     * expires. "host:" can't collide with a link's `roomId.exp` body.
+     */
+    hostKey(roomId) {
+      return sign(`host:${roomId}`);
+    },
+
+    /** Whether `key` is this room's host key. */
+    isHostKey(roomId, key) {
+      if (typeof key !== "string" || !HOST_KEY_RE.test(key)) return false;
+      const expected = Buffer.from(this.hostKey(roomId), "base64url");
+      const given = Buffer.from(key, "base64url");
+      return given.length === expected.length && timingSafeEqual(given, expected);
     },
 
     /**

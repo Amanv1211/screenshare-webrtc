@@ -2,6 +2,7 @@ import { useState } from 'react'
 import DeviceSetup from '../components/DeviceSetup'
 import { useServerInfo } from '../hooks/useServerInfo'
 import { createRoom as requestRoom, roomUrl } from '../lib/api'
+import { saveHostKey } from '../lib/identity'
 import { isRoomLinkExpired, parseRoomLink, roomLinkFromInput } from '../lib/ids'
 
 // Opened on this machine itself: "localhost" means nothing to other devices.
@@ -36,7 +37,10 @@ export default function Home() {
     setCreating(true)
     setError('')
     try {
-      setRoomLink(await requestRoom())
+      const { room, hostKey } = await requestRoom()
+      // This browser created the room, so it's the host: it can remove people.
+      saveHostKey(parseRoomLink(room).roomId, hostKey)
+      setRoomLink(room)
     } catch {
       setError('Could not create a room — please try again')
     } finally {
