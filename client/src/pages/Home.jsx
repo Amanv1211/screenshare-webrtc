@@ -3,8 +3,11 @@ import { createRoomId, fetchServerInfo, roomUrl } from '../lib/api'
 import { isRoomId } from '../lib/ids'
 
 export default function Home() {
+  // Host for links sent to OTHER devices (the LAN address when known). You
+  // yourself stay on the address you opened: moving from localhost to
+  // http://<LAN-IP> would turn this page insecure and switch off your mic.
   const [serverHost, setServerHost] = useState(window.location.host)
-  const [shareUrl, setShareUrl] = useState(null)
+  const [roomId, setRoomId] = useState(null)
   const [joinInput, setJoinInput] = useState('')
   const [creating, setCreating] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -18,11 +21,16 @@ export default function Home() {
       .catch(() => {})
   }, [])
 
+  const shareUrl = roomId && roomUrl(roomId, serverHost)
+  // Browsers only allow camera/mic on https:// or localhost, so an http://
+  // link to a LAN IP opens with no mic on the other device.
+  const shareLinkInsecure = window.location.protocol === 'http:' && serverHost !== window.location.host
+
   async function createRoom() {
     setCreating(true)
     setError('')
     try {
-      setShareUrl(roomUrl(await createRoomId(), serverHost))
+      setRoomId(await createRoomId())
     } catch {
       setError('Could not create a room — please try again')
     } finally {
@@ -34,7 +42,7 @@ export default function Home() {
     const id = joinInput.trim()
     if (!id) { setError('Enter a room code'); return }
     if (!isRoomId(id)) { setError('Invalid room code'); return }
-    window.location.href = roomUrl(id, serverHost)
+    window.location.href = roomUrl(id)
   }
 
   async function copyLink() {
@@ -91,8 +99,15 @@ export default function Home() {
                   {copied ? 'Copied!' : 'Copy link'}
                 </button>
               </div>
+              {shareLinkInsecure && (
+                <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-2.5 leading-relaxed">
+                  This is an <span className="font-mono">http://</span> link, so on other devices the browser will block
+                  the camera and mic (they'll only be able to watch and listen). Run the server with HTTPS for
+                  two-way audio. See the README.
+                </p>
+              )}
               <button
-                onClick={() => (window.location.href = shareUrl)}
+                onClick={() => (window.location.href = roomUrl(roomId))}
                 className="w-full flex items-center justify-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold py-2.5 rounded-lg transition-colors"
               >
                 Enter Room

@@ -1,7 +1,9 @@
+import { mediaAllowedHere } from '../lib/media'
 import { appPath } from '../lib/paths'
 import { CameraIcon, PlayIcon, Spinner } from './icons'
 
 export default function JoinDialog({ roomId, joining, onJoin }) {
+  const mediaOk = mediaAllowedHere()
   return (
     <div className="absolute inset-0 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center z-20 p-6">
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-8 text-center">
@@ -12,7 +14,15 @@ export default function JoinDialog({ roomId, joining, onJoin }) {
         <p className="text-slate-400 text-sm mb-2">
           Room <span className="font-mono text-slate-600 bg-slate-50 px-1.5 py-0.5 rounded-sm">{roomId}</span>
         </p>
-        <p className="text-slate-400 text-xs mb-6">Camera and mic are optional — you can still screen share without them.</p>
+        {mediaOk ? (
+          <p className="text-slate-400 text-xs mb-6">Your browser will ask to use your camera and mic. Both are optional.</p>
+        ) : (
+          <p className="text-amber-700 bg-amber-50 border border-amber-200 rounded-lg text-xs text-left p-3 mb-6">
+            This link isn't secure (<span className="font-mono">http://</span>), so your browser won't let this page use
+            your camera or mic, and others won't hear you. You can still join to watch and listen. Ask for the{' '}
+            <span className="font-mono">https://</span> link.
+          </p>
+        )}
         <button
           onClick={onJoin}
           disabled={joining}

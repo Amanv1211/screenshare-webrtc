@@ -37,7 +37,7 @@ Changes under `client/src` need `npm run build` before the server will serve the
 
 ## HTTPS (needed for other devices)
 
-Browsers only allow camera and mic on `https://` pages or on `http://localhost`. To join from other devices, create a local certificate with [mkcert](https://github.com/FiloSottile/mkcert):
+Browsers only allow camera and mic on `https://` pages or on `http://localhost`. On plain `http://<LAN-IP>` the browser hides the mic completely: that device can watch and listen, but nobody hears it. The app warns about this on the share link and on the join screen. To join from other devices, create a local certificate with [mkcert](https://github.com/FiloSottile/mkcert):
 
 ```bash
 sudo apt install mkcert
@@ -60,8 +60,12 @@ All settings are optional. Set them as environment variables or copy [.env.examp
 | `ICE_SERVERS` | Google STUN | JSON array of STUN/TURN servers given to browsers |
 | `ALLOWED_ORIGINS` | same origin | Comma-separated public origins allowed to open the signaling socket (set this behind a proxy) |
 | `TRUST_PROXY` | `0` | Number of reverse-proxy hops to trust for client IPs |
+| `WS_CONNECTIONS_PER_MIN` | `120` | Call connections allowed per client IP per minute |
+| `API_PER_MIN`, `HTTP_PER_MIN`, `NEW_ROOM_PER_MIN` | `200`, `300`, `30` | Other per-IP request limits |
 
 Invalid values stop the server at startup with a clear message.
+
+Rate limits count per client IP, and everyone in one office (or on one mobile carrier's NAT) shares an IP. Set the limits for the busiest minute of your busiest network, not for one person. A blocked call connection keeps retrying, and a blocked `/api/config` falls back to STUN only, which loses TURN.
 
 ## Usage
 

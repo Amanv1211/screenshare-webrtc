@@ -5,17 +5,28 @@
  * Framework-agnostic: React state lives in useCall; this class only talks to
  * WebRTC and reports remote streams through callbacks.
  *
+ * Who offers first: only the newcomer (the impolite side). The peer already in
+ * the room waits for that offer and attaches its tracks to the answer. If both
+ * offered at once, one side would have to roll its offer back, and in Chrome a
+ * rollback during ICE gathering can leave the connection unable to gather
+ * candidates at all: it never connects, so no audio or video. Avoiding the
+ * collision is more reliable than resolving it.
+ *
  * Connection recovery: 'disconnected' often heals by itself (Wi-Fi blip,
  * Wi-Fi → mobile handover), so we wait a moment before acting; 'failed' gets
- * an ICE restart straight away. A peer is only dropped after several restarts
- * fail. A peer that really left is removed by the server's `peer_left`.
+ * an ICE restart. The impolite side restarts first and the polite side only
+ * steps in if that doesn't help, again so both don't offer at once. A peer is
+ * only dropped after several restarts fail. A peer that really left is
+ * removed by the server's `peer_left`.
  */
+const CONNECT_TIMEOUT_MS = 10_000
 const DISCONNECT_GRACE_MS = 4000
 const RESTART_TIMEOUT_MS = 10_000
+const POLITE_RESTART_DELAY_MS = 3000
 const MAX_ICE_RESTARTS = 3
 
 export class PeerMesh {
-  #peers = new Map() // peerId → { pc, polite, makingOffer, audioSender, videoSender, restarts, recoveryTimer }
+  #peers = new Map() // peerId → peer state, see addPeer
   #iceServers
   #send
   #onRemoteStream
@@ -44,7 +55,7 @@ export class PeerMesh {
   }
 
   #syncAll() {
-    for (const peer of this.#peers.values()) this.#syncSenders(peer)
+    for (const peer of this.#peers.values()) if (peer.sending) this.#syncSenders(peer)
   }
 
   /** Make each peer's outgoing audio/video match the current local media. */
@@ -68,12 +79,24 @@ export class PeerMesh {
 
   // ── Peers ─────────────────────────────────────────────────
 
-  /** @param polite the polite side yields when both send offers at once */
+  /**
+   * @param polite true when `peerId` is the newcomer and we were here first:
+   *   we wait for its offer. false when we are the newcomer: we offer.
+   */
   addPeer(peerId, polite) {
     if (this.#peers.has(peerId)) return
     const pc = new RTCPeerConnection({ iceServers: this.#iceServers })
     const peer = {
-      pc, polite, makingOffer: false, audioSender: null, videoSender: null,
+      pc, polite, audioSender: null, videoSender: null,
+      // Whether our tracks are attached yet; the polite side waits for the
+      // first offer (see #applySignal).
+      sending: false,
+      // Perfect negotiation state (see handleSignal).
+      makingOffer: false, ignoreOffer: false, settingRemoteAnswer: false,
+      // Candidates that arrived before the description they belong to.
+      pendingCandidates: [],
+      // Signals from this peer are applied strictly one after another.
+      signalChain: Promise.resolve(),
       restarts: 0, recoveryTimer: null,
     }
     this.#peers.set(peerId, peer)
@@ -85,9 +108,9 @@ export class PeerMesh {
     pc.onnegotiationneeded = async () => {
       try {
         peer.makingOffer = true
-        const offer = await pc.createOffer()
-        if (pc.signalingState !== 'stable') return
-        await pc.setLocalDescription(offer)
+        // No-argument form creates and applies the offer atomically, so the
+        // signaling state can't change in between.
+        await pc.setLocalDescription()
         this.#send({ type: 'offer', to: peerId, offer: pc.localDescription })
       } catch (e) {
         console.warn('negotiation failed', e)
@@ -108,10 +131,10 @@ export class PeerMesh {
           peer.restarts = 0
           break
         case 'disconnected':
-          this.#schedule(peer, DISCONNECT_GRACE_MS, () => this.#restartIce(peerId, peer))
+          this.#schedule(peer, DISCONNECT_GRACE_MS + this.#politeDelay(peer), () => this.#restartIce(peerId, peer))
           break
         case 'failed':
-          this.#restartIce(peerId, peer)
+          this.#schedule(peer, this.#politeDelay(peer), () => this.#restartIce(peerId, peer))
           break
         case 'closed':
           this.removePeer(peerId)
@@ -119,7 +142,28 @@ export class PeerMesh {
       }
     }
 
+    // Watchdog: a connection that never gets going (e.g. a signal was lost)
+    // sits in 'new' forever without any state change to react to.
+    this.#schedule(peer, CONNECT_TIMEOUT_MS + this.#politeDelay(peer), () => this.#restartIce(peerId, peer))
+
+    if (!polite) this.#startSending(peer, { offerEverything: true })
+  }
+
+  /**
+   * Attach our tracks. The offering side also asks to receive audio and
+   * video even when it has nothing to send (no camera/mic), so its offer
+   * always carries both and the other side can attach its tracks to the answer.
+   */
+  #startSending(peer, { offerEverything = false } = {}) {
+    peer.sending = true
     this.#syncSenders(peer)
+    if (!offerEverything) return
+    if (!peer.audioSender) peer.pc.addTransceiver('audio', { direction: 'recvonly' })
+    if (!peer.videoSender) peer.pc.addTransceiver('video', { direction: 'recvonly' })
+  }
+
+  #politeDelay(peer) {
+    return peer.polite ? POLITE_RESTART_DELAY_MS : 0
   }
 
   #schedule(peer, ms, fn) {
@@ -129,14 +173,18 @@ export class PeerMesh {
 
   /**
    * New ICE credentials and candidates over the same connection, so tracks
-   * and senders survive. Either side may restart; perfect negotiation
-   * resolves the case where both do it at once.
+   * and senders survive.
    */
   #restartIce(peerId, peer) {
     if (this.#peers.get(peerId) !== peer) return // removed meanwhile
     if (peer.restarts >= MAX_ICE_RESTARTS) return this.removePeer(peerId)
     peer.restarts++
-    peer.pc.restartIce()
+    if (!peer.sending) {
+      // The newcomer's offer never arrived: make the offer ourselves.
+      this.#startSending(peer, { offerEverything: true })
+    } else {
+      peer.pc.restartIce()
+    }
     // If this restart never connects (e.g. its offer was lost while the
     // signaling socket was down), try again rather than wait forever.
     this.#schedule(peer, RESTART_TIMEOUT_MS, () => this.#restartIce(peerId, peer))
@@ -155,30 +203,73 @@ export class PeerMesh {
     for (const peerId of [...this.#peers.keys()]) this.removePeer(peerId)
   }
 
-  /** Handle a relayed offer / answer / candidate from `msg.from`. */
-  async handleSignal(msg) {
+  /**
+   * Handle a relayed offer / answer / candidate from `msg.from`.
+   *
+   * Signals are queued per peer: each one finishes before the next starts, so
+   * a candidate can never overtake the offer/answer it belongs to.
+   */
+  handleSignal(msg) {
     const peer = this.#peers.get(msg.from)
-    if (!peer) return
+    if (!peer) return Promise.resolve()
+    peer.signalChain = peer.signalChain
+      .then(() => this.#applySignal(msg.from, peer, msg))
+      .catch((e) => console.warn(`signal "${msg.type}" from ${msg.from} failed`, e))
+    return peer.signalChain
+  }
+
+  // Perfect negotiation, as in the WebRTC spec / MDN example.
+  async #applySignal(peerId, peer, msg) {
+    if (this.#peers.get(peerId) !== peer) return // removed meanwhile
     const { pc } = peer
-    try {
-      switch (msg.type) {
-        case 'offer': {
-          const collision = pc.signalingState !== 'stable' || peer.makingOffer
-          if (!peer.polite && collision) return
-          await pc.setRemoteDescription(msg.offer)
-          await pc.setLocalDescription(await pc.createAnswer())
-          this.#send({ type: 'answer', to: msg.from, answer: pc.localDescription })
-          break
-        }
-        case 'answer':
-          await pc.setRemoteDescription(msg.answer)
-          break
-        case 'candidate':
-          await pc.addIceCandidate(msg.candidate).catch(() => {}) // stale/ignored offer
-          break
+
+    if (msg.type === 'candidate') {
+      // Too early: the description it belongs to isn't applied yet. Without
+      // this, the candidate is rejected and lost, and if both sides lose
+      // theirs the call never connects (no audio, no video).
+      if (!pc.remoteDescription) {
+        peer.pendingCandidates.push(msg.candidate)
+        return
       }
+      await this.#addCandidate(peer, msg.candidate)
+      return
+    }
+
+    const description = msg[msg.type] // { type: 'offer' | 'answer', sdp }
+    const readyForOffer =
+      !peer.makingOffer && (pc.signalingState === 'stable' || peer.settingRemoteAnswer)
+    const collision = description.type === 'offer' && !readyForOffer
+    // Both sides offered at once: the impolite side keeps its own offer.
+    peer.ignoreOffer = !peer.polite && collision
+    if (peer.ignoreOffer) return
+
+    peer.settingRemoteAnswer = description.type === 'answer'
+    try {
+      await pc.setRemoteDescription(description) // polite + collision: rolls back our offer
+    } finally {
+      peer.settingRemoteAnswer = false
+    }
+
+    const early = peer.pendingCandidates.splice(0)
+    for (const candidate of early) await this.#addCandidate(peer, candidate)
+
+    if (description.type === 'offer') {
+      // First offer from the newcomer: attach our tracks now. addTrack reuses
+      // the transceivers this offer created, so they go out in this answer
+      // with no second round of negotiation.
+      if (!peer.sending) this.#startSending(peer)
+      await pc.setLocalDescription()
+      this.#send({ type: 'answer', to: peerId, answer: pc.localDescription })
+    }
+  }
+
+  async #addCandidate(peer, candidate) {
+    try {
+      await peer.pc.addIceCandidate(candidate)
     } catch (e) {
-      console.warn(`signal "${msg.type}" from ${msg.from} failed`, e)
+      // Expected for candidates of an offer we chose to ignore, or of an
+      // older ICE generation (after a restart); anything else is worth seeing.
+      if (!peer.ignoreOffer && !/ufrag|generation/i.test(e.message)) console.warn('addIceCandidate failed', e)
     }
   }
 

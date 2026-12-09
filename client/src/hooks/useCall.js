@@ -1,19 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { fetchIceServers } from '../lib/api'
 import { isRoomId } from '../lib/ids'
+import { getLocalMedia, getScreen } from '../lib/media'
 import { appPath } from '../lib/paths'
 import { PeerMesh } from '../lib/peer-mesh'
 import { SignalingClient } from '../lib/signaling'
-
-/** Camera+mic, then mic only, then nothing (screen share still works). */
-async function getUserMediaWithFallback() {
-  for (const constraints of [{ video: true, audio: true }, { video: false, audio: true }]) {
-    try {
-      return await navigator.mediaDevices.getUserMedia(constraints)
-    } catch { /* try the next option */ }
-  }
-  return null
-}
 
 const stopTracks = (stream) => stream?.getTracks().forEach((t) => t.stop())
 
@@ -39,12 +30,18 @@ export function useCall(roomId, { notify }) {
   const notifyRef = useRef(notify)
   useEffect(() => { notifyRef.current = notify })
 
-  // ── Connect to the room as soon as the page opens ──────────
   useEffect(() => {
-    if (!isRoomId(roomId)) {
-      notifyRef.current('Invalid room ID')
-      return
-    }
+    if (!isRoomId(roomId)) notifyRef.current('Invalid room ID')
+  }, [roomId])
+
+  // ── Connect to the room once the user has clicked Join ─────
+  // Not earlier: (1) nobody should see or hear the call from the lobby, and
+  // (2) browsers only autoplay remote audio after the user has interacted
+  // with the page. A stream that arrives before the Join click stays paused
+  // and silent, so the late joiner hears nothing.
+  const inCall = phase === 'joined'
+  useEffect(() => {
+    if (!inCall || !isRoomId(roomId)) return
 
     let disposed = false
     let mesh = null
@@ -67,7 +64,7 @@ export function useCall(roomId, { notify }) {
             return next
           }),
       })
-      // In case the user joined while the config was loading.
+      // Media was picked during Join; screen share may have started meanwhile.
       mesh.setLocalStream(localRef.current)
       mesh.setScreenTrack(screenRef.current?.getVideoTracks()[0] ?? null)
 
@@ -108,13 +105,13 @@ export function useCall(roomId, { notify }) {
       meshRef.current = null
       signalingRef.current = null
     }
-  }, [roomId])
+  }, [roomId, inCall])
 
   // ── Actions ────────────────────────────────────────────────
   const join = useCallback(async () => {
     setPhase('joining')
-    const stream = await getUserMediaWithFallback()
-    if (!stream) notifyRef.current('No camera/mic found — screen share still available')
+    const { stream, problem } = await getLocalMedia()
+    if (problem) notifyRef.current(problem)
 
     localRef.current = stream
     setLocalStream(stream)
@@ -144,12 +141,9 @@ export function useCall(roomId, { notify }) {
   const toggleShare = useCallback(async () => {
     if (screenRef.current) return stopShare()
 
-    let stream
-    try {
-      stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
-    } catch {
-      return // user cancelled the picker
-    }
+    const { stream, problem } = await getScreen()
+    if (problem) notifyRef.current(problem)
+    if (!stream) return
     const track = stream.getVideoTracks()[0]
     track.addEventListener('ended', stopShare) // "Stop sharing" in the browser UI
 

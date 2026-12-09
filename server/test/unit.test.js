@@ -91,4 +91,9 @@ test("loadConfig applies defaults and rejects bad values", () => {
   assert.throws(() => loadConfig({ ICE_SERVERS: '[{"nope":1}]' }), /ICE_SERVERS/);
   assert.throws(() => loadConfig({ ALLOWED_ORIGINS: "not a url" }), /ALLOWED_ORIGINS/);
   assert.throws(() => loadConfig({ TLS_CERT: "missing.pem" }), /TLS_CERT/);
+
+  assert.equal(cfg.limits.wsConnectionsPerMin, 120);
+  assert.equal(loadConfig({ WS_CONNECTIONS_PER_MIN: "500" }).limits.wsConnectionsPerMin, 500);
+  assert.throws(() => loadConfig({ WS_CONNECTIONS_PER_MIN: "0" }), /WS_CONNECTIONS_PER_MIN/);
+  assert.throws(() => loadConfig({ API_PER_MIN: "lots" }), /API_PER_MIN/);
 });

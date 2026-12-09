@@ -86,11 +86,14 @@ export function loadConfig(env = process.env) {
     allowedOrigins: readOrigins(env),
     // Number of reverse-proxy hops to trust for client IPs (0 = none).
     trustProxy: int(env, "TRUST_PROXY", 0, { max: 10 }),
+    // Per client IP. Everyone behind one office/mobile-carrier NAT shares
+    // an IP, so these must cover a whole office joining at once; the
+    // defaults allow ~100 people per IP per minute.
     limits: Object.freeze({
-      httpPerMin: 60,
-      apiPerMin: 30,
-      newRoomPerMin: 10,
-      wsConnectionsPerMin: 20,
+      httpPerMin: int(env, "HTTP_PER_MIN", 300, { min: 1 }),
+      apiPerMin: int(env, "API_PER_MIN", 200, { min: 1 }),
+      newRoomPerMin: int(env, "NEW_ROOM_PER_MIN", 30, { min: 1 }),
+      wsConnectionsPerMin: int(env, "WS_CONNECTIONS_PER_MIN", 120, { min: 1 }),
       wsMaxPayloadBytes: 64 * 1024, // SDP offers are a few KB
       wsMessageWindowMs: 10_000,
       wsMessagesPerWindow: 300, // covers ICE candidate bursts across a full room
