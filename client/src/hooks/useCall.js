@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { fetchIceServers } from '../lib/api'
 import { isRoomId } from '../lib/ids'
+import { appPath } from '../lib/paths'
 import { PeerMesh } from '../lib/peer-mesh'
 import { SignalingClient } from '../lib/signaling'
 
@@ -70,14 +71,27 @@ export function useCall(roomId, { notify }) {
       mesh.setLocalStream(localRef.current)
       mesh.setScreenTrack(screenRef.current?.getVideoTracks()[0] ?? null)
 
+      let wasConnected = false
+      let refused = false // the server said why (e.g. room full); keep that message
       signaling = new SignalingClient(roomId, {
-        onError: () => notifyRef.current('Signaling connection error'),
+        onStatus: (status) => {
+          if (status === 'reconnecting') notifyRef.current('Connection lost — reconnecting…')
+          if (status === 'connected' && wasConnected) notifyRef.current('Reconnected')
+          if (status === 'disconnected' && !refused)
+            notifyRef.current('Disconnected from the server. Refresh to try again.')
+          if (status === 'connected') wasConnected = true
+        },
         onMessage: (msg) => {
           switch (msg.type) {
-            case 'init': msg.peers.forEach((id) => mesh.addPeer(id, false)); break
+            case 'init':
+              // A reconnect re-joins with a new peer ID, and everyone else
+              // has already dropped our old one: start the mesh over.
+              mesh.removeAllPeers()
+              msg.peers.forEach((id) => mesh.addPeer(id, false))
+              break
             case 'peer_joined': mesh.addPeer(msg.peerId, true); break
             case 'peer_left': mesh.removePeer(msg.peerId); break
-            case 'error': notifyRef.current(msg.message); break
+            case 'error': refused = true; notifyRef.current(msg.message); break
             default: mesh.handleSignal(msg)
           }
         },
@@ -149,7 +163,7 @@ export function useCall(roomId, { notify }) {
     stopTracks(screenRef.current)
     signalingRef.current?.close()
     meshRef.current?.close()
-    window.location.href = '/'
+    window.location.href = appPath()
   }, [])
 
   return {

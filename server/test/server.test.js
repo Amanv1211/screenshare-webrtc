@@ -6,13 +6,15 @@ import { loadConfig } from "../config.js";
 import { createServer } from "../create-server.js";
 
 const silent = { info() {}, error() {} };
+const HEARTBEAT_MS = 150;
 let app;
 let base;
 let origin;
 
 before(async () => {
-  // Plain HTTP on a random port, regardless of any local certs.
-  const config = { ...loadConfig({ PORT: "0", HOST: "127.0.0.1" }), tls: null };
+  // Plain HTTP on a random port, regardless of any local certs; fast heartbeat.
+  const defaults = loadConfig({ PORT: "0", HOST: "127.0.0.1" });
+  const config = { ...defaults, tls: null, limits: { ...defaults.limits, wsHeartbeatMs: HEARTBEAT_MS } };
   app = createServer(config, { log: silent });
   const { port } = await app.listen();
   base = `127.0.0.1:${port}`;
@@ -22,9 +24,9 @@ before(async () => {
 after(() => app.close());
 
 /** Open a socket; resolves with { ws, inbox, next() } or { status } if rejected. */
-function connect(room, headers = { origin }) {
+function connect(room, headers = { origin }, options = {}) {
   return new Promise((resolve) => {
-    const ws = new WebSocket(`ws://${base}/?session_id=${room}`, { headers });
+    const ws = new WebSocket(`ws://${base}/?session_id=${room}`, { headers, ...options });
     const inbox = [];
     const waiters = [];
     ws.on("message", (raw) => {
@@ -103,6 +105,25 @@ test("WS: enforces room capacity", async () => {
   assert.equal(await sixth.closed, 1008);
   for (const p of peers) p.ws.close();
   await Promise.all(peers.map((p) => p.closed));
+});
+
+test("WS: heartbeat drops a client that stops answering pings", async () => {
+  const live = await connect("room-heartbeat");
+  await live.next(); // init
+  const ghost = await connect("room-heartbeat", { origin }, { autoPong: false });
+  const ghostId = (await ghost.next()).peerId;
+  assert.deepEqual(await live.next(), { type: "peer_joined", peerId: ghostId });
+
+  // Terminated after missing a pong: the other peer is told it left.
+  assert.equal(await ghost.closed, 1006);
+  assert.deepEqual(await live.next(), { type: "peer_left", peerId: ghostId });
+
+  // A client that does answer survives several rounds.
+  await sleep(HEARTBEAT_MS * 4);
+  assert.equal(live.ws.readyState, WebSocket.OPEN);
+  assert.equal(live.inbox.length, 0);
+  live.ws.close();
+  await live.closed;
 });
 
 test("WS: oversized messages and floods close the socket without crashing", async () => {

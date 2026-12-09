@@ -1,4 +1,5 @@
 import { isPeerId } from './ids'
+import { appPath } from './paths'
 
 // Messages the server itself sends; these never carry `from`.
 const SERVER_TYPES = new Set(['init', 'peer_joined', 'peer_left', 'error'])
@@ -27,28 +28,101 @@ export function parseMessage(raw) {
   return null
 }
 
-/** WebSocket connection to the signaling server for one room. */
-export class SignalingClient {
-  #ws
+// Close codes where retrying cannot help: the server refused us on purpose
+// (1008 room full / rate limited, 1009 message too big).
+const NO_RETRY_CODES = new Set([1008, 1009])
+const MAX_RETRY_DELAY_MS = 10_000
+// Consecutive failed attempts before giving up (~1 min with the backoff).
+const MAX_ATTEMPTS = 10
 
-  constructor(roomId, { onMessage, onError }) {
-    const url = new URL('/', window.location.href)
+/**
+ * WebSocket connection to the signaling server for one room. Reconnects with
+ * exponential backoff when the connection drops.
+ *
+ * The server hands out a fresh peer ID on every connection, so a reconnect is
+ * a re-join: it ends with a new `init`, and the caller should rebuild its peer
+ * connections from that message.
+ *
+ * `onStatus` reports 'connected' | 'reconnecting' | 'disconnected' (final).
+ */
+export class SignalingClient {
+  #url
+  #onMessage
+  #onStatus
+  #ws = null
+  #attempts = 0
+  #retryTimer = null
+  #stopped = false
+
+  constructor(roomId, { onMessage, onStatus }) {
+    const url = new URL(appPath(), window.location.href)
     url.protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
     url.searchParams.set('session_id', roomId)
+    this.#url = url
+    this.#onMessage = onMessage
+    this.#onStatus = onStatus ?? (() => {})
 
-    this.#ws = new WebSocket(url)
-    this.#ws.onmessage = (ev) => {
+    this.#connect()
+    window.addEventListener('online', this.#reconnectNow)
+  }
+
+  #connect() {
+    const ws = new WebSocket(this.#url)
+    this.#ws = ws
+
+    ws.onmessage = (ev) => {
       const msg = parseMessage(ev.data)
-      if (msg) onMessage(msg)
+      if (!msg) return
+      if (msg.type === 'init') {
+        // Only now are we really in the room; a socket can open and then be
+        // refused (room full), which must not reset the backoff.
+        this.#attempts = 0
+        this.#onStatus('connected')
+      }
+      this.#onMessage(msg)
     }
-    this.#ws.onerror = () => onError?.()
+
+    ws.onclose = (ev) => {
+      if (this.#ws !== ws) return // a newer socket already replaced this one
+      this.#ws = null
+      if (this.#stopped) return
+
+      if (NO_RETRY_CODES.has(ev.code) || this.#attempts >= MAX_ATTEMPTS) {
+        this.#stop()
+        this.#onStatus('disconnected')
+        return
+      }
+      const delay = Math.min(500 * 2 ** this.#attempts, MAX_RETRY_DELAY_MS)
+      this.#attempts++
+      this.#onStatus('reconnecting')
+      this.#retryTimer = setTimeout(() => {
+        this.#retryTimer = null
+        this.#connect()
+      }, delay)
+    }
+  }
+
+  /** Back online after a network drop: skip the rest of the backoff wait. */
+  #reconnectNow = () => {
+    if (this.#stopped || !this.#retryTimer) return
+    clearTimeout(this.#retryTimer)
+    this.#retryTimer = null
+    this.#connect()
+  }
+
+  #stop() {
+    this.#stopped = true
+    clearTimeout(this.#retryTimer)
+    window.removeEventListener('online', this.#reconnectNow)
   }
 
   send(data) {
-    if (this.#ws.readyState === WebSocket.OPEN) this.#ws.send(JSON.stringify(data))
+    if (this.#ws?.readyState === WebSocket.OPEN) this.#ws.send(JSON.stringify(data))
   }
 
   close() {
-    this.#ws.close()
+    this.#stop()
+    this.#ws?.close()
+    this.#ws = null
   }
 }

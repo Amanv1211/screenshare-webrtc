@@ -4,9 +4,18 @@
  *
  * Framework-agnostic: React state lives in useCall; this class only talks to
  * WebRTC and reports remote streams through callbacks.
+ *
+ * Connection recovery: 'disconnected' often heals by itself (Wi-Fi blip,
+ * Wi-Fi → mobile handover), so we wait a moment before acting; 'failed' gets
+ * an ICE restart straight away. A peer is only dropped after several restarts
+ * fail. A peer that really left is removed by the server's `peer_left`.
  */
+const DISCONNECT_GRACE_MS = 4000
+const RESTART_TIMEOUT_MS = 10_000
+const MAX_ICE_RESTARTS = 3
+
 export class PeerMesh {
-  #peers = new Map() // peerId → { pc, polite, makingOffer, audioSender, videoSender }
+  #peers = new Map() // peerId → { pc, polite, makingOffer, audioSender, videoSender, restarts, recoveryTimer }
   #iceServers
   #send
   #onRemoteStream
@@ -63,7 +72,10 @@ export class PeerMesh {
   addPeer(peerId, polite) {
     if (this.#peers.has(peerId)) return
     const pc = new RTCPeerConnection({ iceServers: this.#iceServers })
-    const peer = { pc, polite, makingOffer: false, audioSender: null, videoSender: null }
+    const peer = {
+      pc, polite, makingOffer: false, audioSender: null, videoSender: null,
+      restarts: 0, recoveryTimer: null,
+    }
     this.#peers.set(peerId, peer)
 
     pc.ontrack = ({ track, streams }) => {
@@ -89,18 +101,58 @@ export class PeerMesh {
     }
 
     pc.onconnectionstatechange = () => {
-      if (['disconnected', 'failed', 'closed'].includes(pc.connectionState)) this.removePeer(peerId)
+      switch (pc.connectionState) {
+        case 'connected':
+          clearTimeout(peer.recoveryTimer)
+          peer.recoveryTimer = null
+          peer.restarts = 0
+          break
+        case 'disconnected':
+          this.#schedule(peer, DISCONNECT_GRACE_MS, () => this.#restartIce(peerId, peer))
+          break
+        case 'failed':
+          this.#restartIce(peerId, peer)
+          break
+        case 'closed':
+          this.removePeer(peerId)
+          break
+      }
     }
 
     this.#syncSenders(peer)
+  }
+
+  #schedule(peer, ms, fn) {
+    clearTimeout(peer.recoveryTimer)
+    peer.recoveryTimer = setTimeout(fn, ms)
+  }
+
+  /**
+   * New ICE credentials and candidates over the same connection, so tracks
+   * and senders survive. Either side may restart; perfect negotiation
+   * resolves the case where both do it at once.
+   */
+  #restartIce(peerId, peer) {
+    if (this.#peers.get(peerId) !== peer) return // removed meanwhile
+    if (peer.restarts >= MAX_ICE_RESTARTS) return this.removePeer(peerId)
+    peer.restarts++
+    peer.pc.restartIce()
+    // If this restart never connects (e.g. its offer was lost while the
+    // signaling socket was down), try again rather than wait forever.
+    this.#schedule(peer, RESTART_TIMEOUT_MS, () => this.#restartIce(peerId, peer))
   }
 
   removePeer(peerId) {
     const peer = this.#peers.get(peerId)
     if (!peer) return
     this.#peers.delete(peerId)
+    clearTimeout(peer.recoveryTimer)
     peer.pc.close()
     this.#onPeerClosed(peerId)
+  }
+
+  removeAllPeers() {
+    for (const peerId of [...this.#peers.keys()]) this.removePeer(peerId)
   }
 
   /** Handle a relayed offer / answer / candidate from `msg.from`. */
@@ -131,6 +183,6 @@ export class PeerMesh {
   }
 
   close() {
-    for (const peerId of [...this.#peers.keys()]) this.removePeer(peerId)
+    this.removeAllPeers()
   }
 }

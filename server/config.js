@@ -94,6 +94,9 @@ export function loadConfig(env = process.env) {
       wsMaxPayloadBytes: 64 * 1024, // SDP offers are a few KB
       wsMessageWindowMs: 10_000,
       wsMessagesPerWindow: 300, // covers ICE candidate bursts across a full room
+      // Ping every socket this often; one that misses a pong is dropped, so
+      // a vanished client frees its slot instead of lingering as a ghost.
+      wsHeartbeatMs: 30_000,
     }),
     shutdownTimeoutMs: 10_000,
   });

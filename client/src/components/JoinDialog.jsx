@@ -1,3 +1,4 @@
+import { appPath } from '../lib/paths'
 import { CameraIcon, PlayIcon, Spinner } from './icons'
 
 export default function JoinDialog({ roomId, joining, onJoin }) {
@@ -20,7 +21,7 @@ export default function JoinDialog({ roomId, joining, onJoin }) {
           {joining ? <Spinner /> : <PlayIcon />}
           {joining ? 'Joining…' : 'Join Call'}
         </button>
-        <a href="/" className="block mt-3 w-full text-slate-400 hover:text-slate-600 text-sm py-2 transition-colors">
+        <a href={appPath()} className="block mt-3 w-full text-slate-400 hover:text-slate-600 text-sm py-2 transition-colors">
           ← Back to home
         </a>
       </div>

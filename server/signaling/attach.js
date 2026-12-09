@@ -48,6 +48,22 @@ export function attachSignaling(server, { config, rooms, hub, log = console }) {
     windowMs: 60_000,
   });
 
+  // Browsers answer pings automatically. No pong since the last round means
+  // the client is gone (dead network, half-open TCP): terminate → 'close' →
+  // the usual leave + peer_left.
+  const alive = new WeakSet();
+  const heartbeat = setInterval(() => {
+    for (const ws of wss.clients) {
+      if (!alive.has(ws)) {
+        ws.terminate();
+        continue;
+      }
+      alive.delete(ws);
+      ws.ping();
+    }
+  }, limits.wsHeartbeatMs);
+  heartbeat.unref();
+
   function onUpgrade(req, socket, head) {
     socket.on("error", () => socket.destroy());
 
@@ -74,6 +90,8 @@ export function attachSignaling(server, { config, rooms, hub, log = console }) {
     // Without a listener, a protocol error (e.g. oversized frame) would be an
     // unhandled 'error' event and crash the whole process.
     ws.on("error", () => {});
+    alive.add(ws);
+    ws.on("pong", () => alive.add(ws));
 
     let peerId = null;
     let left = false;
@@ -132,6 +150,7 @@ export function attachSignaling(server, { config, rooms, hub, log = console }) {
   return {
     close() {
       server.off("upgrade", onUpgrade);
+      clearInterval(heartbeat);
       hub.closeAll(1001, "Server shutting down");
       connectionLimiter.stop();
       wss.close();
