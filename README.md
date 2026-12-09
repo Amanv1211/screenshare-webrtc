@@ -14,7 +14,7 @@ A self-hosted, peer-to-peer video calling app built with WebRTC, Node.js and Rea
 
 | Part | Stack |
 |---|---|
-| Server | Node.js ≥ 20.19 (ES modules), Express 5, `ws` 8 for signaling |
+| Server | Node.js 24 LTS (≥ 22.12 works; ES modules), Express 5, `ws` 8 for signaling |
 | Client | React 19, Vite 8, Tailwind CSS 4 |
 | Media | WebRTC, browser to browser; the server only relays connection setup messages |
 
@@ -56,16 +56,29 @@ All settings are optional. Set them as environment variables or copy [.env.examp
 | `PORT` | `3000` | Port to listen on |
 | `HOST` | `0.0.0.0` | Interface to bind to (`127.0.0.1` = this machine only) |
 | `TLS_CERT`, `TLS_KEY` | `app.example.com+3*.pem` | Certificate and key; HTTPS turns on when both exist |
+| `ROOM_SECRET` | generated into `.room-secret` | Signs room links; at least 32 characters. Set it in production and share it across instances |
+| `ROOM_TTL_HOURS` | `24` | How long a new room link is valid (1–720) |
 | `MAX_PEERS` | `5` | People per room (2–10) |
 | `ICE_SERVERS` | Google STUN | JSON array of STUN/TURN servers given to browsers |
 | `ALLOWED_ORIGINS` | same origin | Comma-separated public origins allowed to open the signaling socket (set this behind a proxy) |
 | `TRUST_PROXY` | `0` | Number of reverse-proxy hops to trust for client IPs |
-| `WS_CONNECTIONS_PER_MIN` | `120` | Call connections allowed per client IP per minute |
-| `API_PER_MIN`, `HTTP_PER_MIN`, `NEW_ROOM_PER_MIN` | `200`, `300`, `30` | Other per-IP request limits |
+| `WS_CONNECTIONS_PER_MIN` | `600` | Call connections allowed per client IP per minute |
+| `API_PER_MIN`, `HTTP_PER_MIN`, `NEW_ROOM_PER_MIN` | `600`, `600`, `120` | Other per-IP request limits |
 
 Invalid values stop the server at startup with a clear message.
 
 Rate limits count per client IP, and everyone in one office (or on one mobile carrier's NAT) shares an IP. Set the limits for the busiest minute of your busiest network, not for one person. A blocked call connection keeps retrying, and a blocked `/api/config` falls back to STUN only, which loses TURN.
+
+## Room links
+
+A room link looks like `/room?session_id=<room>.<expiry>.<signature>`:
+
+- **Unguessable:** the room part is 128 random bits.
+- **Signed:** the server checks an HMAC-SHA256 signature made with `ROOM_SECRET`. A link it didn't issue, or one with an edited expiry, is refused.
+- **Expiring:** a new link works for `ROOM_TTL_HOURS` (default 24 h). After that nobody new can join with it.
+- **Long meetings keep working:** while you're in a room the server sends you a freshly signed link for the same room, every half-lifetime (at most every 6 h). Reconnects use it and it replaces the link in the address bar, so a reload works too. To bring someone in late, copy the link from your address bar.
+
+Anyone holding a valid link can join, so share links only inside the team. Changing `ROOM_SECRET` invalidates every existing link.
 
 ## Usage
 
@@ -93,6 +106,7 @@ server/
   signaling/protocol.js wire protocol and message validation
   signaling/local-hub.js  delivers messages to sockets in this process
   rooms/memory-store.js room membership (async RoomStore interface)
+  rooms/room-links.js   signed, expiring room links
   lib/                  rate limiter, network helpers
   test/                 node:test unit and integration tests
 client/src/
@@ -110,13 +124,14 @@ client/src/
 | `GET /healthz` | `{ "status": "ok" }`, for load balancers (not rate limited) |
 | `GET /api/config` | `{ iceServers }` for the browser |
 | `GET /api/info` | `{ localIp, port }` for building LAN share links |
-| `GET /api/new-room` | `{ roomId }` |
+| `GET /api/new-room` | `{ room, expiresAt }`: a signed room link and its expiry (ms since epoch) |
 
 The signaling protocol is documented in [server/signaling/protocol.js](server/signaling/protocol.js).
 
 ## Scaling notes
 
-- **More rooms on one machine:** the server only relays small setup messages (no media), so a single process can handle many rooms.
-- **Several server instances:** the signaling code depends on two small interfaces, the room store (`join` / `leave` / `stats`) and the hub (`register` / `unregister` / `send`). Implement both on a shared backend such as Redis and pass them to `createServer(config, { rooms, hub })`. No other code needs to change. Put the instances behind a load balancer that supports WebSockets, and set `ALLOWED_ORIGINS` and `TRUST_PROXY`.
+- **More rooms on one machine:** the server only relays small setup messages (no media), so a single process can handle many rooms. Load test, Node 24, one process: 50 rooms × 5 people (250 sockets, 500 peer connections) all joining at once from one IP took 0.3 s of CPU, used under 100 MB of memory, and idled at 0.3 % of one core during the meeting.
+- **The network is the real limit:** media goes browser to browser. In a full room each person uploads about 4 × 1.5 Mbps of video, so 50 full rooms move about 1.5 Gbps across the office network. Wi-Fi and the laptops run out long before the server does.
+- **Several server instances:** the signaling code depends on two small interfaces, the room store (`join` / `leave` / `stats`) and the hub (`register` / `unregister` / `send`). Implement both on a shared backend such as Redis and pass them to `createServer(config, { rooms, hub })`. No other code needs to change. Give every instance the same `ROOM_SECRET`. Put the instances behind a load balancer that supports WebSockets, and set `ALLOWED_ORIGINS` and `TRUST_PROXY`.
 - **Bigger rooms:** in a full mesh each person uploads their video once per other person, so it tops out at around 5–6 people. Larger rooms need a media server (SFU) such as mediasoup or LiveKit.
 - **Calls across the internet:** add a TURN server to `ICE_SERVERS`. Without one, calls between restrictive networks will fail.

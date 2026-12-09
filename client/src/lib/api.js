@@ -1,4 +1,4 @@
-import { isRoomId } from './ids'
+import { parseRoomLink } from './ids'
 import { appPath } from './paths'
 
 export const DEFAULT_ICE_SERVERS = [{ urls: 'stun:stun.l.google.com:19302' }]
@@ -23,14 +23,15 @@ export async function fetchIceServers() {
   }
 }
 
-export async function createRoomId() {
-  const { roomId } = await getJson('api/new-room')
-  if (!isRoomId(roomId)) throw new Error('Server returned an invalid room ID')
-  return roomId
+/** A new room; returns its signed, expiring link. */
+export async function createRoom() {
+  const { room } = await getJson('api/new-room')
+  if (!parseRoomLink(room)) throw new Error('Server returned an invalid room link')
+  return room
 }
 
 /** Share link for a room, preferring the LAN host when known. */
-export function roomUrl(roomId, host = window.location.host) {
-  const params = new URLSearchParams({ session_id: roomId })
+export function roomUrl(roomLink, host = window.location.host) {
+  const params = new URLSearchParams({ session_id: roomLink })
   return `${window.location.protocol}//${host}${appPath('room')}?${params}`
 }

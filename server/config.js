@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -56,6 +57,29 @@ function readIceServers(env) {
   return servers;
 }
 
+function readRoomSecret(env) {
+  const secret = env.ROOM_SECRET;
+  if (!secret) return null; // index.js falls back to a persisted generated secret
+  if (secret.length < 32) throw new Error("ROOM_SECRET must be at least 32 characters (use a long random string)");
+  return secret;
+}
+
+/**
+ * Secret that signs room links, kept in `.room-secret` when ROOM_SECRET
+ * isn't set, so links (and reconnects) survive server restarts.
+ */
+export function loadOrCreateRoomSecret(file = path.join(ROOT, ".room-secret")) {
+  try {
+    const existing = fs.readFileSync(file, "utf8").trim();
+    if (existing.length >= 32) return existing;
+  } catch (err) {
+    if (err.code !== "ENOENT") throw err;
+  }
+  const secret = randomBytes(32).toString("base64url");
+  fs.writeFileSync(file, secret + "\n", { mode: 0o600 });
+  return secret;
+}
+
 function readOrigins(env) {
   return (env.ALLOWED_ORIGINS ?? "")
     .split(",")
@@ -75,25 +99,34 @@ function readOrigins(env) {
  * Throws with a readable message on invalid input so startup fails fast.
  */
 export function loadConfig(env = process.env) {
+  const roomTtlHours = int(env, "ROOM_TTL_HOURS", 24, { min: 1, max: 720 });
   return Object.freeze({
     port: int(env, "PORT", 3000, { max: 65535 }),
     host: env.HOST || "0.0.0.0",
     tls: readTls(env),
     distDir: path.join(ROOT, "client", "dist"),
     maxPeers: int(env, "MAX_PEERS", 5, { min: 2, max: 10 }),
+    // Signs room links; null → index.js uses a persisted generated secret.
+    roomSecret: readRoomSecret(env),
+    // How long a room link lets people join (people already in stay).
+    roomTtlSeconds: roomTtlHours * 3600,
+    // People in a room get a renewed link this often (half the lifetime, at
+    // most 6 h), so their reconnects never hit an expired link.
+    roomLinkRefreshMs: Math.min((roomTtlHours * 3600_000) / 2, 6 * 3600_000),
     iceServers: readIceServers(env),
     // Empty → only same-origin pages may open the signaling socket.
     allowedOrigins: readOrigins(env),
     // Number of reverse-proxy hops to trust for client IPs (0 = none).
     trustProxy: int(env, "TRUST_PROXY", 0, { max: 10 }),
     // Per client IP. Everyone behind one office/mobile-carrier NAT shares
-    // an IP, so these must cover a whole office joining at once; the
-    // defaults allow ~100 people per IP per minute.
+    // an IP, so these must cover a whole office joining at once. The
+    // defaults fit 50 rooms × 5 people all joining in the same minute from
+    // one IP, about twice over (load-tested; see README "Scaling notes").
     limits: Object.freeze({
-      httpPerMin: int(env, "HTTP_PER_MIN", 300, { min: 1 }),
-      apiPerMin: int(env, "API_PER_MIN", 200, { min: 1 }),
-      newRoomPerMin: int(env, "NEW_ROOM_PER_MIN", 30, { min: 1 }),
-      wsConnectionsPerMin: int(env, "WS_CONNECTIONS_PER_MIN", 120, { min: 1 }),
+      httpPerMin: int(env, "HTTP_PER_MIN", 600, { min: 1 }),
+      apiPerMin: int(env, "API_PER_MIN", 600, { min: 1 }),
+      newRoomPerMin: int(env, "NEW_ROOM_PER_MIN", 120, { min: 1 }),
+      wsConnectionsPerMin: int(env, "WS_CONNECTIONS_PER_MIN", 600, { min: 1 }),
       wsMaxPayloadBytes: 64 * 1024, // SDP offers are a few KB
       wsMessageWindowMs: 10_000,
       wsMessagesPerWindow: 300, // covers ICE candidate bursts across a full room

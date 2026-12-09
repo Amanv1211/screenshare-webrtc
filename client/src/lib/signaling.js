@@ -1,8 +1,8 @@
-import { isPeerId } from './ids'
+import { isPeerId, parseRoomLink } from './ids'
 import { appPath } from './paths'
 
 // Messages the server itself sends; these never carry `from`.
-const SERVER_TYPES = new Set(['init', 'peer_joined', 'peer_left', 'error'])
+const SERVER_TYPES = new Set(['init', 'peer_joined', 'peer_left', 'link', 'error'])
 // Messages relayed from another peer; the server always stamps `from`.
 const RELAY_TYPES = new Set(['offer', 'answer', 'candidate'])
 
@@ -18,9 +18,13 @@ export function parseMessage(raw) {
   if (SERVER_TYPES.has(msg.type)) {
     if (msg.from !== undefined) return null
     if (msg.type === 'error') return typeof msg.message === 'string' ? msg : null
+    // A renewed link for the room we're in (see server/signaling/attach.js).
+    if (msg.type === 'link') return parseRoomLink(msg.link) ? msg : null
     if (!isPeerId(msg.peerId)) return null
     if (msg.type === 'init') {
-      return { ...msg, peers: Array.isArray(msg.peers) ? msg.peers.filter(isPeerId) : [] }
+      const peers = Array.isArray(msg.peers) ? msg.peers.filter(isPeerId) : []
+      const { link, ...rest } = msg
+      return parseRoomLink(link) ? { ...rest, peers, link } : { ...rest, peers }
     }
     return msg
   }
@@ -44,9 +48,14 @@ const MAX_ATTEMPTS = 10
  * connections from that message.
  *
  * `onStatus` reports 'connected' | 'reconnecting' | 'disconnected' (final).
+ *
+ * Room links expire, so while we're in the room the server keeps sending a
+ * freshly signed link for the same room (in `init` and in `link` messages).
+ * Reconnects use the newest one, so a meeting can outlast the original link.
  */
 export class SignalingClient {
   #url
+  #roomId
   #onMessage
   #onStatus
   #ws = null
@@ -54,11 +63,12 @@ export class SignalingClient {
   #retryTimer = null
   #stopped = false
 
-  constructor(roomId, { onMessage, onStatus }) {
+  constructor(roomLink, { onMessage, onStatus }) {
     const url = new URL(appPath(), window.location.href)
     url.protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-    url.searchParams.set('session_id', roomId)
+    url.searchParams.set('session_id', roomLink)
     this.#url = url
+    this.#roomId = parseRoomLink(roomLink)?.roomId
     this.#onMessage = onMessage
     this.#onStatus = onStatus ?? (() => {})
 
@@ -73,6 +83,14 @@ export class SignalingClient {
     ws.onmessage = (ev) => {
       const msg = parseMessage(ev.data)
       if (!msg) return
+      if (msg.link) {
+        if (parseRoomLink(msg.link).roomId !== this.#roomId) {
+          if (msg.type === 'link') return // a link for some other room: ignore it
+          delete msg.link
+        } else {
+          this.#url.searchParams.set('session_id', msg.link)
+        }
+      }
       if (msg.type === 'init') {
         // Only now are we really in the room; a socket can open and then be
         // refused (room full), which must not reset the backoff.

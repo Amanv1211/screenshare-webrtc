@@ -24,6 +24,13 @@ before(async () => {
 
 after(() => app.close());
 
+// One signed link per test room name.
+const links = new Map();
+function link(name) {
+  if (!links.has(name)) links.set(name, app.roomLinks.issue().token);
+  return links.get(name);
+}
+
 /** Open a socket; resolves with { ws, inbox, next() } or { status } if rejected. */
 function connect(room, headers = { origin }, options = {}) {
   return new Promise((resolve) => {
@@ -51,8 +58,11 @@ test("HTTP: health, API and security headers", async () => {
   const cfg = await fetch(`${origin}/api/config`);
   assert.ok(Array.isArray((await cfg.json()).iceServers));
 
-  const room = await fetch(`${origin}/api/new-room`);
-  assert.match((await room.json()).roomId, /^[a-f0-9]{6}$/);
+  const res = await fetch(`${origin}/api/new-room`);
+  const { room, expiresAt } = await res.json();
+  assert.ok(app.roomLinks.verify(room).ok, "issued link verifies");
+  assert.ok(expiresAt > Date.now() + 23 * 3600_000, "default lifetime ~24h");
+  assert.equal(res.headers.get("cache-control"), "no-store");
 
   const h = health.headers;
   assert.match(h.get("content-security-policy"), /frame-ancestors 'none'/);
@@ -62,18 +72,50 @@ test("HTTP: health, API and security headers", async () => {
 });
 
 test("WS: rejects foreign/missing origins and bad room ids", async () => {
-  assert.equal((await connect("r1", {})).status, 403);
-  assert.equal((await connect("r1", { origin: "http://evil.example" })).status, 403);
-  assert.equal((await connect("r1", { origin: `https://${base}` })).status, 403);
+  assert.equal((await connect(link("r1"), {})).status, 403);
+  assert.equal((await connect(link("r1"), { origin: "http://evil.example" })).status, 403);
+  assert.equal((await connect(link("r1"), { origin: `https://${base}` })).status, 403);
   assert.equal((await connect("bad%20id")).status, 400);
+  assert.equal((await connect("meeting")).status, 400, "plain names are not rooms");
+});
+
+test("WS: only links this server signed, and only until they expire", async () => {
+  const refused = async (token) => {
+    const c = await connect(token);
+    return { msg: await c.next(), code: await c.closed };
+  };
+  const real = app.roomLinks.issue().token;
+  const [roomId, exp, sig] = real.split(".");
+
+  // Guessed/invented room with a made-up signature.
+  const forged = `${"A".repeat(22)}.${exp}.${sig}`;
+  // Someone edits the expiry to extend a link.
+  const extended = `${roomId}.${Number(exp) + 86400}.${sig}`;
+  // Signed with a different secret (another server / old secret).
+  const { createRoomLinks } = await import("../rooms/room-links.js");
+  const foreign = createRoomLinks({ secret: "x".repeat(32), ttlSeconds: 3600 }).issue().token;
+
+  for (const token of [forged, extended, foreign]) {
+    const r = await refused(token);
+    assert.deepEqual(r.msg, { type: "error", message: "This room link isn't valid. Ask for a new link." });
+    assert.equal(r.code, 1008, "client must not retry");
+  }
+
+  const expired = app.roomLinks.issue(Date.now() - 25 * 3600_000).token;
+  const r = await refused(expired);
+  assert.deepEqual(r.msg, { type: "error", message: "This room link has expired. Ask for a new link." });
+  assert.equal(r.code, 1008);
+  assert.deepEqual(await app.rooms.stats(), { rooms: 0, peers: 0 }, "refused links never join a room");
 });
 
 test("WS: join/leave flow and sanitized relay", async () => {
-  const a = await connect("room-relay");
+  const a = await connect(link("room-relay"));
   const initA = await a.next();
-  assert.deepEqual(initA, { type: "init", peerId: initA.peerId, peers: [] });
+  assert.deepEqual(initA, { type: "init", peerId: initA.peerId, peers: [], link: initA.link });
+  const renewed = app.roomLinks.verify(initA.link);
+  assert.ok(renewed.ok && renewed.roomId === app.roomLinks.verify(link("room-relay")).roomId, "init carries a fresh link to the same room");
 
-  const b = await connect("room-relay");
+  const b = await connect(link("room-relay"));
   const initB = await b.next();
   assert.deepEqual(initB.peers, [initA.peerId]);
   assert.deepEqual(await a.next(), { type: "peer_joined", peerId: initB.peerId });
@@ -100,8 +142,8 @@ test("WS: join/leave flow and sanitized relay", async () => {
 
 test("WS: enforces room capacity", async () => {
   const peers = [];
-  for (let i = 0; i < 5; i++) peers.push(await connect("room-full"));
-  const sixth = await connect("room-full");
+  for (let i = 0; i < 5; i++) peers.push(await connect(link("room-full")));
+  const sixth = await connect(link("room-full"));
   assert.deepEqual(await sixth.next(), { type: "error", message: "Room is full (max 5 users)" });
   assert.equal(await sixth.closed, 1008);
   for (const p of peers) p.ws.close();
@@ -109,9 +151,9 @@ test("WS: enforces room capacity", async () => {
 });
 
 test("WS: heartbeat drops a client that stops answering pings", async () => {
-  const live = await connect("room-heartbeat");
+  const live = await connect(link("room-heartbeat"));
   await live.next(); // init
-  const ghost = await connect("room-heartbeat", { origin }, { autoPong: false });
+  const ghost = await connect(link("room-heartbeat"), { origin }, { autoPong: false });
   const ghostId = (await ghost.next()).peerId;
   assert.deepEqual(await live.next(), { type: "peer_joined", peerId: ghostId });
 
@@ -127,6 +169,30 @@ test("WS: heartbeat drops a client that stops answering pings", async () => {
   await live.closed;
 });
 
+test("people in a room keep getting renewed links, so long meetings outlive the original", async () => {
+  const cfg = { ...loadConfig({ PORT: "0", HOST: "127.0.0.1", ROOM_TTL_HOURS: "1" }), tls: null, roomLinkRefreshMs: 100 };
+  const other = createServer(cfg, { log: silent });
+  const { port } = await other.listen();
+  const t0 = Date.now();
+  const original = other.roomLinks.issue(t0 - 30 * 60_000).token; // issued 30 min ago: 30 min left
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/?session_id=${original}`, { headers: { origin: `http://127.0.0.1:${port}` } });
+  const msgs = [];
+  ws.on("message", (raw) => msgs.push(JSON.parse(raw)));
+  await sleep(450);
+
+  const renewals = msgs.filter((m) => m.type === "link");
+  assert.ok(renewals.length >= 2, `got ${renewals.length} renewals`);
+  const fresh = other.roomLinks.verify(renewals.at(-1).link);
+  const orig = other.roomLinks.verify(original);
+  assert.equal(fresh.roomId, orig.roomId, "same room");
+  assert.ok(fresh.expiresAt > orig.expiresAt + 25 * 60_000, "renewed link lasts a full lifetime from now");
+  // After the original expires, the renewed link still gets back in.
+  assert.ok(other.roomLinks.verify(renewals.at(-1).link, orig.expiresAt + 60_000).ok);
+  assert.equal(other.roomLinks.verify(original, orig.expiresAt + 60_000).reason, "expired");
+  ws.close();
+  await other.close();
+});
+
 test("close() finishes promptly despite sockets a browser leaves open", async () => {
   const cfg = { ...loadConfig({ PORT: "0", HOST: "127.0.0.1" }), tls: null };
   const other = createServer(cfg, { log: silent });
@@ -137,7 +203,8 @@ test("close() finishes promptly despite sockets a browser leaves open", async ()
   pre.on("error", () => {});
   await new Promise((r) => pre.once("connect", r));
   // A call socket whose client never answers the close frame (asleep).
-  const ws = new WebSocket(`ws://127.0.0.1:${port}/?session_id=shutdown`, { headers: { origin: `http://127.0.0.1:${port}` } });
+  const token = other.roomLinks.issue().token;
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/?session_id=${token}`, { headers: { origin: `http://127.0.0.1:${port}` } });
   ws.on("error", () => {});
   await new Promise((r) => ws.once("message", r));
   ws._socket.pause();
@@ -150,16 +217,16 @@ test("close() finishes promptly despite sockets a browser leaves open", async ()
 });
 
 test("WS: oversized messages and floods close the socket without crashing", async () => {
-  const big = await connect("room-big");
+  const big = await connect(link("room-big"));
   big.ws.send("x".repeat(70 * 1024));
   assert.equal(await big.closed, 1009);
 
-  const flood = await connect("room-flood");
+  const flood = await connect(link("room-flood"));
   for (let i = 0; i < 350; i++) flood.ws.send("{}");
   assert.equal(await flood.closed, 1008);
 
   await sleep(50);
-  const ok = await connect("room-after");
+  const ok = await connect(link("room-after"));
   assert.equal((await ok.next()).type, "init", "server still serving");
   ok.ws.close();
   await ok.closed;

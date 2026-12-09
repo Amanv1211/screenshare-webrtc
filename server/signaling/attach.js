@@ -2,7 +2,7 @@ import http from "node:http";
 import { WebSocketServer, WebSocket } from "ws";
 import { FixedWindowLimiter } from "../lib/rate-limiter.js";
 import { clientIp } from "../lib/network.js";
-import { ROOM_ID_RE } from "../rooms/ids.js";
+import { ROOM_LINK_RE } from "../rooms/room-links.js";
 import { sanitizeSignal } from "./protocol.js";
 
 function rejectUpgrade(socket, status) {
@@ -38,9 +38,11 @@ function isAllowedOrigin(req, config) {
  *
  * @param {import("node:http").Server} server
  * @param {{ config, rooms: import("../rooms/memory-store.js").MemoryRoomStore,
- *           hub: import("./local-hub.js").LocalHub, log?: Console }} deps
+ *           hub: import("./local-hub.js").LocalHub,
+ *           roomLinks: ReturnType<import("../rooms/room-links.js").createRoomLinks>,
+ *           log?: Console }} deps
  */
-export function attachSignaling(server, { config, rooms, hub, log = console }) {
+export function attachSignaling(server, { config, rooms, hub, roomLinks, log = console }) {
   const { limits } = config;
   const wss = new WebSocketServer({ noServer: true, maxPayload: limits.wsMaxPayloadBytes });
   const connectionLimiter = new FixedWindowLimiter({
@@ -70,28 +72,44 @@ export function attachSignaling(server, { config, rooms, hub, log = console }) {
     if (!connectionLimiter.allow(clientIp(req, config.trustProxy))) return rejectUpgrade(socket, 429);
     if (!isAllowedOrigin(req, config)) return rejectUpgrade(socket, 403);
 
-    let roomId = null;
+    let link = null;
     try {
-      roomId = new URL(req.url, "http://localhost").searchParams.get("session_id");
+      link = new URL(req.url, "http://localhost").searchParams.get("session_id");
     } catch {
       /* malformed URL → rejected below */
     }
-    if (!roomId || !ROOM_ID_RE.test(roomId)) return rejectUpgrade(socket, 400);
+    // Not even shaped like a room link: garbage, refuse outright.
+    if (!link || !ROOM_LINK_RE.test(link)) return rejectUpgrade(socket, 400);
 
     wss.handleUpgrade(req, socket, head, (ws) => {
-      handleConnection(ws, roomId).catch((err) => {
+      handleConnection(ws, link).catch((err) => {
         log.error("signaling: connection failed", err);
         ws.close(1011, "Internal error");
       });
     });
   }
 
-  async function handleConnection(ws, roomId) {
+  async function handleConnection(ws, link) {
     // Without a listener, a protocol error (e.g. oversized frame) would be an
     // unhandled 'error' event and crash the whole process.
     ws.on("error", () => {});
     alive.add(ws);
     ws.on("pong", () => alive.add(ws));
+
+    // Only links this server signed, and only until they expire. Checked
+    // after the upgrade so the user gets a reason (and the client doesn't
+    // retry: 1008), instead of an anonymous failed connection.
+    const access = roomLinks.verify(link);
+    if (!access.ok) {
+      const message =
+        access.reason === "expired"
+          ? "This room link has expired. Ask for a new link."
+          : "This room link isn't valid. Ask for a new link.";
+      ws.send(JSON.stringify({ type: "error", message }));
+      ws.close(1008, "Room link " + access.reason);
+      return;
+    }
+    const { roomId } = access;
 
     let peerId = null;
     let left = false;
@@ -101,7 +119,7 @@ export function attachSignaling(server, { config, rooms, hub, log = console }) {
       hub.unregister(roomId, peerId);
       const remaining = await rooms.leave(roomId, peerId);
       for (const id of remaining) hub.send(roomId, id, { type: "peer_left", peerId });
-      log.info(`[${roomId}] peer ${peerId} left`);
+      log.info(`[${roomId.slice(0, 6)}] peer ${peerId} left`);
     };
     ws.on("close", () => leave().catch((err) => log.error("signaling: leave failed", err)));
 
@@ -116,9 +134,17 @@ export function attachSignaling(server, { config, rooms, hub, log = console }) {
     if (ws.readyState !== WebSocket.OPEN) return leave(); // closed while joining
 
     hub.register(roomId, peerId, ws);
-    ws.send(JSON.stringify({ type: "init", peerId, peers: membership.peers }));
+    // A fresh link for this room, renewed while they stay: reconnects and
+    // reloads during a long meeting never hit the original link's expiry.
+    const freshLink = () => roomLinks.renew(roomId).token;
+    ws.send(JSON.stringify({ type: "init", peerId, peers: membership.peers, link: freshLink() }));
+    const renewal = setInterval(() => {
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "link", link: freshLink() }));
+    }, config.roomLinkRefreshMs);
+    renewal.unref();
+    ws.on("close", () => clearInterval(renewal));
     for (const id of membership.peers) hub.send(roomId, id, { type: "peer_joined", peerId });
-    log.info(`[${roomId}] peer ${peerId} joined (${membership.peers.length + 1}/${config.maxPeers})`);
+    log.info(`[${roomId.slice(0, 6)}] peer ${peerId} joined (${membership.peers.length + 1}/${config.maxPeers})`);
 
     let windowStart = Date.now();
     let count = 0;

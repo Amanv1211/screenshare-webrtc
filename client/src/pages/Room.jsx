@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import Controls from '../components/Controls'
 import JoinDialog from '../components/JoinDialog'
 import LocalPreview from '../components/LocalPreview'
@@ -6,11 +7,15 @@ import Toast from '../components/Toast'
 import VideoGrid from '../components/VideoGrid'
 import { useCall } from '../hooks/useCall'
 import { useToast } from '../hooks/useToast'
+import { parseRoomLink } from '../lib/ids'
 
 export default function Room() {
-  const roomId = new URLSearchParams(window.location.search).get('session_id') ?? ''
+  // Read once: while in the call the address bar gets renewed links for the
+  // same room (see useCall), which must not restart the call.
+  const [roomLink] = useState(() => new URLSearchParams(window.location.search).get('session_id') ?? '')
+  const shortId = parseRoomLink(roomLink)?.shortId ?? '—'
   const [toast, notify] = useToast()
-  const call = useCall(roomId, { notify })
+  const call = useCall(roomLink, { notify })
 
   const joined = call.phase === 'joined'
   const participantCount = call.participants.length + (joined ? 1 : 0)
@@ -19,7 +24,7 @@ export default function Room() {
     // h-dvh: the visible height on phones, where h-screen (100vh) is taller
     // than the screen and pushes the controls under the browser's toolbar.
     <div className="h-dvh flex flex-col bg-slate-900 relative overflow-hidden">
-      <RoomHeader roomId={roomId} participantCount={participantCount} />
+      <RoomHeader roomId={shortId} participantCount={participantCount} />
 
       <main className="flex-1 p-4 overflow-hidden relative">
         <VideoGrid participants={call.participants} />
@@ -41,7 +46,7 @@ export default function Room() {
 
       {toast && <Toast message={toast} />}
 
-      {!joined && <JoinDialog roomId={roomId} joining={call.phase === 'joining'} onJoin={call.join} />}
+      {!joined && <JoinDialog roomId={shortId} joining={call.phase === 'joining'} onJoin={call.join} />}
     </div>
   )
 }

@@ -4,7 +4,47 @@ import { sanitizeSignal } from "../signaling/protocol.js";
 import { MemoryRoomStore } from "../rooms/memory-store.js";
 import { FixedWindowLimiter } from "../lib/rate-limiter.js";
 import { clientIp } from "../lib/network.js";
-import { loadConfig } from "../config.js";
+import { loadConfig, loadOrCreateRoomSecret } from "../config.js";
+import { createRoomLinks } from "../rooms/room-links.js";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+test("room links: unguessable, signed, expiring", () => {
+  const links = createRoomLinks({ secret: "s".repeat(32), ttlSeconds: 3600 });
+  const now = 1_800_000_000_000;
+  const a = links.issue(now);
+  const b = links.issue(now);
+  assert.notEqual(a.roomId, b.roomId);
+  assert.match(a.roomId, /^[A-Za-z0-9_-]{22}$/, "128-bit id");
+  assert.deepEqual(links.verify(a.token, now), { ok: true, roomId: a.roomId, expiresAt: now + 3600_000 });
+
+  assert.deepEqual(links.verify(a.token, now + 3600_000), { ok: false, reason: "expired" });
+  const [id, exp, sig] = a.token.split(".");
+  for (const bad of [
+    `${b.roomId}.${exp}.${sig}`, // signature from another room
+    `${id}.${Number(exp) + 1}.${sig}`, // edited expiry
+    `${id}.${exp}.${sig.slice(0, -1)}A`, // edited signature
+    createRoomLinks({ secret: "t".repeat(32), ttlSeconds: 3600 }).issue(now).token, // other secret
+    "abc123", "", null, undefined, 42,
+  ]) {
+    assert.deepEqual(links.verify(bad, now), { ok: false, reason: "invalid" }, String(bad));
+  }
+});
+
+test("room secret: config validation and persisted fallback", () => {
+  assert.equal(loadConfig({}).roomSecret, null);
+  assert.equal(loadConfig({}).roomTtlSeconds, 24 * 3600);
+  assert.equal(loadConfig({ ROOM_TTL_HOURS: "8" }).roomTtlSeconds, 8 * 3600);
+  assert.throws(() => loadConfig({ ROOM_SECRET: "short" }), /ROOM_SECRET/);
+  assert.throws(() => loadConfig({ ROOM_TTL_HOURS: "0" }), /ROOM_TTL_HOURS/);
+
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "secret-")), ".room-secret");
+  const first = loadOrCreateRoomSecret(file);
+  assert.ok(first.length >= 32);
+  assert.equal(loadOrCreateRoomSecret(file), first, "same secret after a restart");
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600, "readable by owner only");
+});
 
 test("sanitizeSignal keeps only known fields", () => {
   const out = sanitizeSignal({
@@ -92,7 +132,7 @@ test("loadConfig applies defaults and rejects bad values", () => {
   assert.throws(() => loadConfig({ ALLOWED_ORIGINS: "not a url" }), /ALLOWED_ORIGINS/);
   assert.throws(() => loadConfig({ TLS_CERT: "missing.pem" }), /TLS_CERT/);
 
-  assert.equal(cfg.limits.wsConnectionsPerMin, 120);
+  assert.equal(cfg.limits.wsConnectionsPerMin, 600);
   assert.equal(loadConfig({ WS_CONNECTIONS_PER_MIN: "500" }).limits.wsConnectionsPerMin, 500);
   assert.throws(() => loadConfig({ WS_CONNECTIONS_PER_MIN: "0" }), /WS_CONNECTIONS_PER_MIN/);
   assert.throws(() => loadConfig({ API_PER_MIN: "lots" }), /API_PER_MIN/);

@@ -4,7 +4,9 @@ import { PEER_ID_RE } from "../rooms/ids.js";
  * Wire protocol.
  *
  * Server → client (never carry `from`):
- *   { type: "init", peerId, peers }    you joined; `peers` are already in the room
+ *   { type: "init", peerId, peers, link }  you joined; `peers` are already in the room
+ *   { type: "link", link }             a renewed signed link for this room (sent
+ *                                      periodically, so long meetings outlast it)
  *   { type: "peer_joined", peerId }
  *   { type: "peer_left", peerId }
  *   { type: "error", message }

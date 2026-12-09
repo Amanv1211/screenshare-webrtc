@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { fetchIceServers } from '../lib/api'
-import { isRoomId } from '../lib/ids'
+import { fetchIceServers, roomUrl } from '../lib/api'
+import { isRoomLinkExpired, parseRoomLink } from '../lib/ids'
 import { getLocalMedia, getScreen, shareUnavailableReason } from '../lib/media'
 import { appPath } from '../lib/paths'
 import { PeerMesh } from '../lib/peer-mesh'
@@ -12,10 +12,10 @@ const stopTracks = (stream) => stream?.getTracks().forEach((t) => t.stop())
  * Everything about being in a call: signaling, peer connections and local
  * media. The page only renders what this returns.
  *
- * @param {string} roomId
+ * @param {string} roomLink  signed room link from the URL (see lib/ids.js)
  * @param {{ notify: (message: string) => void }} options
  */
-export function useCall(roomId, { notify }) {
+export function useCall(roomLink, { notify }) {
   const [phase, setPhase] = useState('lobby') // lobby → joining → joined
   const [localStream, setLocalStream] = useState(null)
   const [screenStream, setScreenStream] = useState(null)
@@ -34,9 +34,16 @@ export function useCall(roomId, { notify }) {
   const notifyRef = useRef(notify)
   useEffect(() => { notifyRef.current = notify })
 
+  // The server has the final say (signature); this just explains early.
+  // Checked once, on arrival: once we're in, the server renews the link.
+  const [linkProblem] = useState(() => {
+    const room = parseRoomLink(roomLink)
+    if (!room) return "This room link isn't valid. Ask for a new link."
+    return isRoomLinkExpired(room) ? 'This room link has expired. Ask for a new link.' : null
+  })
   useEffect(() => {
-    if (!isRoomId(roomId)) notifyRef.current('Invalid room ID')
-  }, [roomId])
+    if (linkProblem) notifyRef.current(linkProblem)
+  }, [linkProblem])
 
   // ── Connect to the room once the user has clicked Join ─────
   // Not earlier: (1) nobody should see or hear the call from the lobby, and
@@ -45,7 +52,7 @@ export function useCall(roomId, { notify }) {
   // and silent, so the late joiner hears nothing.
   const inCall = phase === 'joined'
   useEffect(() => {
-    if (!inCall || !isRoomId(roomId)) return
+    if (!inCall || !parseRoomLink(roomLink)) return
 
     let disposed = false
     let mesh = null
@@ -80,7 +87,7 @@ export function useCall(roomId, { notify }) {
 
       let wasConnected = false
       let refused = false // the server said why (e.g. room full); keep that message
-      signaling = new SignalingClient(roomId, {
+      signaling = new SignalingClient(roomLink, {
         onStatus: (status) => {
           if (status === 'reconnecting') notifyRef.current('Connection lost — reconnecting…')
           if (status === 'connected' && wasConnected) notifyRef.current('Reconnected')
@@ -89,6 +96,9 @@ export function useCall(roomId, { notify }) {
           if (status === 'connected') wasConnected = true
         },
         onMessage: (msg) => {
+          // Keep the address bar on the newest link, so reloading or copying
+          // the URL still works after the original link would have expired.
+          if (msg.link) window.history.replaceState(window.history.state, '', roomUrl(msg.link))
           switch (msg.type) {
             case 'init':
               // A reconnect re-joins with a new peer ID, and everyone else
@@ -105,6 +115,7 @@ export function useCall(roomId, { notify }) {
               mesh.removePeer(msg.peerId)
               setPeerIds((prev) => prev.filter((id) => id !== msg.peerId))
               break
+            case 'link': break
             case 'error': refused = true; notifyRef.current(msg.message); break
             default: mesh.handleSignal(msg)
           }
@@ -124,7 +135,7 @@ export function useCall(roomId, { notify }) {
       setPeerIds([])
       setPeerStates({})
     }
-  }, [roomId, inCall])
+  }, [roomLink, inCall])
 
   // ── Actions ────────────────────────────────────────────────
   const join = useCallback(async () => {

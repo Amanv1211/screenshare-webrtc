@@ -1,4 +1,4 @@
-import { loadConfig, loadDotEnv } from "./config.js";
+import { loadConfig, loadDotEnv, loadOrCreateRoomSecret } from "./config.js";
 import { createServer } from "./create-server.js";
 import { lanAddress } from "./lib/network.js";
 
@@ -6,6 +6,7 @@ let config;
 try {
   loadDotEnv();
   config = loadConfig();
+  if (!config.roomSecret) config = { ...config, roomSecret: loadOrCreateRoomSecret() };
 } catch (err) {
   console.error(`Config error: ${err.message}`);
   process.exit(1);

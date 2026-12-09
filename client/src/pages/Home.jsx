@@ -1,13 +1,13 @@
 import { useState, useEffect } from 'react'
-import { createRoomId, fetchServerInfo, roomUrl } from '../lib/api'
-import { isRoomId } from '../lib/ids'
+import { createRoom as requestRoom, fetchServerInfo, roomUrl } from '../lib/api'
+import { isRoomLinkExpired, parseRoomLink, roomLinkFromInput } from '../lib/ids'
 
 export default function Home() {
   // Host for links sent to OTHER devices (the LAN address when known). You
   // yourself stay on the address you opened: moving from localhost to
   // http://<LAN-IP> would turn this page insecure and switch off your mic.
   const [serverHost, setServerHost] = useState(window.location.host)
-  const [roomId, setRoomId] = useState(null)
+  const [roomLink, setRoomLink] = useState(null) // signed link of the room just created
   const [joinInput, setJoinInput] = useState('')
   const [creating, setCreating] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -21,7 +21,8 @@ export default function Home() {
       .catch(() => {})
   }, [])
 
-  const shareUrl = roomId && roomUrl(roomId, serverHost)
+  const shareUrl = roomLink && roomUrl(roomLink, serverHost)
+  const expiresAt = roomLink && parseRoomLink(roomLink).expiresAt
   // Browsers only allow camera/mic on https:// or localhost, so an http://
   // link to a LAN IP opens with no mic on the other device.
   const shareLinkInsecure = window.location.protocol === 'http:' && serverHost !== window.location.host
@@ -30,7 +31,7 @@ export default function Home() {
     setCreating(true)
     setError('')
     try {
-      setRoomId(await createRoomId())
+      setRoomLink(await requestRoom())
     } catch {
       setError('Could not create a room — please try again')
     } finally {
@@ -38,11 +39,14 @@ export default function Home() {
     }
   }
 
+  // Rooms can only be joined with their full signed link (a short code alone
+  // would be guessable), so this takes a pasted link.
   function joinRoom() {
-    const id = joinInput.trim()
-    if (!id) { setError('Enter a room code'); return }
-    if (!isRoomId(id)) { setError('Invalid room code'); return }
-    window.location.href = roomUrl(id)
+    if (!joinInput.trim()) { setError('Paste the room link you were sent'); return }
+    const link = roomLinkFromInput(joinInput)
+    if (!link) { setError("That isn't a room link — paste the whole link"); return }
+    if (isRoomLinkExpired(parseRoomLink(link))) { setError('That room link has expired — ask for a new one'); return }
+    window.location.href = roomUrl(link)
   }
 
   async function copyLink() {
@@ -88,6 +92,11 @@ export default function Home() {
           {shareUrl && (
             <div className="bg-blue-50 border border-blue-100 rounded-xl p-4 space-y-3">
               <p className="text-xs font-semibold text-blue-600 uppercase tracking-widest">Room created</p>
+              <p className="text-xs text-slate-500">
+                Only people with this link can join. New people can join until{' '}
+                {new Date(expiresAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}; anyone already
+                in the call can stay as long as they like.
+              </p>
               <div className="flex items-center gap-2 bg-white border border-blue-100 rounded-lg px-3 py-2.5">
                 <span className="flex-1 text-xs text-gray-500 truncate font-mono">{shareUrl}</span>
                 <button
@@ -107,7 +116,7 @@ export default function Home() {
                 </p>
               )}
               <button
-                onClick={() => (window.location.href = roomUrl(roomId))}
+                onClick={() => (window.location.href = roomUrl(roomLink))}
                 className="w-full flex items-center justify-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold py-2.5 rounded-lg transition-colors"
               >
                 Enter Room
@@ -133,7 +142,7 @@ export default function Home() {
                 value={joinInput}
                 onChange={e => { setJoinInput(e.target.value); setError('') }}
                 onKeyDown={e => e.key === 'Enter' && joinRoom()}
-                placeholder="Room code (e.g. a3f9bc)"
+                placeholder="Paste a room link"
                 className={`flex-1 border rounded-xl px-4 py-3 text-sm outline-hidden transition-all placeholder:text-slate-300 text-gray-800 ${
                   error ? 'border-red-300 bg-red-50 focus:ring-2 focus:ring-red-200' : 'border-slate-200 focus:border-blue-400 focus:ring-2 focus:ring-blue-100'
                 }`}

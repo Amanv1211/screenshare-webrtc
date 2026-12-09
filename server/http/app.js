@@ -3,13 +3,15 @@ import express from "express";
 import rateLimit from "express-rate-limit";
 import { securityHeaders } from "./security-headers.js";
 import { lanAddress } from "../lib/network.js";
-import { newRoomId } from "../rooms/ids.js";
 
 const perMinute = (limit) =>
   rateLimit({ windowMs: 60_000, limit, standardHeaders: true, legacyHeaders: false });
 
-/** Express app: security headers, JSON API and the built React client. */
-export function createApp(config) {
+/**
+ * Express app: security headers, JSON API and the built React client.
+ * @param {{ roomLinks: ReturnType<import("../rooms/room-links.js").createRoomLinks> }} deps
+ */
+export function createApp(config, { roomLinks }) {
   const app = express();
   app.disable("x-powered-by");
   if (config.trustProxy) app.set("trust proxy", config.trustProxy);
@@ -37,8 +39,10 @@ export function createApp(config) {
     res.json({ iceServers: config.iceServers });
   });
 
+  // A signed, expiring link to a new room (see rooms/room-links.js).
   app.get("/api/new-room", newRoomLimiter, (req, res) => {
-    res.json({ roomId: newRoomId() });
+    const { token, expiresAt } = roomLinks.issue();
+    res.set("Cache-Control", "no-store").json({ room: token, expiresAt });
   });
 
   const indexFile = path.join(config.distDir, "index.html");

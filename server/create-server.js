@@ -1,9 +1,11 @@
+import { randomBytes } from "node:crypto";
 import http from "node:http";
 import https from "node:https";
 import { createApp } from "./http/app.js";
 import { attachSignaling } from "./signaling/attach.js";
 import { LocalHub } from "./signaling/local-hub.js";
 import { MemoryRoomStore } from "./rooms/memory-store.js";
+import { createRoomLinks } from "./rooms/room-links.js";
 
 /**
  * Wire the app together. Dependencies can be swapped (e.g. a shared room
@@ -17,13 +19,19 @@ export function createServer(
     log = console,
   } = {},
 ) {
-  const app = createApp(config);
+  // No secret (tests, embedding): a per-process one; links die with the process.
+  const roomLinks = createRoomLinks({
+    secret: config.roomSecret ?? randomBytes(32),
+    ttlSeconds: config.roomTtlSeconds,
+  });
+  const app = createApp(config, { roomLinks });
   const server = config.tls ? https.createServer(config.tls, app) : http.createServer(app);
-  const signaling = attachSignaling(server, { config, rooms, hub, log });
+  const signaling = attachSignaling(server, { config, rooms, hub, roomLinks, log });
 
   return {
     server,
     rooms,
+    roomLinks,
 
     /** @returns {Promise<import("node:net").AddressInfo>} */
     listen() {
