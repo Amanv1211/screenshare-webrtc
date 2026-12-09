@@ -30,11 +30,12 @@ function useTrackKinds(stream) {
 function statusText(state, audio) {
   if (state === 'connected') return audio ? 'Audio only' : 'No camera or mic'
   if (state === 'disconnected' || state === 'failed') return 'Reconnecting…'
+  if (state === 'closed') return "Couldn't connect — ask them to rejoin"
   return 'Connecting…'
 }
 
 export default function VideoTile({ stream, peerId, state }) {
-  const videoRef = useMediaStream(stream)
+  const { ref: videoRef, soundBlocked } = useMediaStream(stream)
   const tileRef = useRef(null)
   const { video, audio } = useTrackKinds(stream)
 
@@ -76,6 +77,13 @@ export default function VideoTile({ stream, peerId, state }) {
           </div>
           <p className="text-slate-400 text-sm">{statusText(state, audio)}</p>
         </div>
+      )}
+      {soundBlocked && audio && (
+        // Any tap turns the sound on (useMediaStream listens for it); this
+        // button just tells people to tap.
+        <button className="absolute top-3 left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-blue-600 text-white text-sm font-medium px-3.5 py-2 rounded-full shadow-lg">
+          <MicIcon className="w-4 h-4" /> Tap to turn on sound
+        </button>
       )}
       <div className="absolute bottom-3 left-3 bg-black/40 backdrop-blur-xs text-white text-xs px-2 py-1 rounded-lg font-mono">
         {peerId}

@@ -148,12 +148,26 @@ export function attachSignaling(server, { config, rooms, hub, log = console }) {
   server.on("upgrade", onUpgrade);
 
   return {
-    close() {
+    /**
+     * Send every socket 1001 "going away". Clients that haven't finished the
+     * close handshake after `graceMs` (asleep, network gone) are cut off, so
+     * shutdown can't hang on them. Resolves once every socket is closed.
+     */
+    close(graceMs = 1000) {
       server.off("upgrade", onUpgrade);
       clearInterval(heartbeat);
-      hub.closeAll(1001, "Server shutting down");
       connectionLimiter.stop();
-      wss.close();
+      hub.closeAll(1001, "Server shutting down");
+      const cutOff = setTimeout(() => {
+        for (const ws of wss.clients) ws.terminate();
+      }, graceMs);
+      // ws 8 emits 'close' (and calls this back) once all clients are gone.
+      return new Promise((resolve) =>
+        wss.close(() => {
+          clearTimeout(cutOff);
+          resolve();
+        }),
+      );
     },
   };
 }

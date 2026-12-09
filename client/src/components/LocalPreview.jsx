@@ -2,7 +2,7 @@ import { useMediaStream } from '../hooks/useMediaStream'
 
 /** Picture-in-picture of what you're sending (camera or shared screen). */
 export default function LocalPreview({ stream, showCamOff }) {
-  const videoRef = useMediaStream(stream)
+  const { ref: videoRef } = useMediaStream(stream, { muted: true })
 
   return (
     <div className="absolute bottom-3 right-3 w-36 aspect-video rounded-xl overflow-hidden border-2 border-slate-700 bg-slate-800 shadow-2xl">

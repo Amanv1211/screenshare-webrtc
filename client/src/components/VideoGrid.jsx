@@ -15,7 +15,9 @@ export default function VideoGrid({ participants }) {
   }
 
   return (
-    <div className={`grid ${participants.length <= 1 ? 'grid-cols-1' : 'grid-cols-2'} gap-3 h-full`}>
+    // One column on phones (side-by-side tiles would make a shared screen
+    // unreadably small), two on wider screens; rows share the height.
+    <div className={`grid grid-cols-1 auto-rows-fr ${participants.length > 1 ? 'sm:grid-cols-2' : ''} gap-3 h-full`}>
       {participants.map(({ peerId, stream, state }) => (
         <VideoTile key={peerId} stream={stream} peerId={peerId} state={state} />
       ))}

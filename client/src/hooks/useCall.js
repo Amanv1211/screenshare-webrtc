@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { fetchIceServers } from '../lib/api'
 import { isRoomId } from '../lib/ids'
-import { getLocalMedia, getScreen } from '../lib/media'
+import { getLocalMedia, getScreen, shareUnavailableReason } from '../lib/media'
 import { appPath } from '../lib/paths'
 import { PeerMesh } from '../lib/peer-mesh'
 import { SignalingClient } from '../lib/signaling'
@@ -60,13 +60,17 @@ export function useCall(roomId, { notify }) {
         send: (msg) => signaling?.send(msg),
         onRemoteStream: (peerId, stream) =>
           setRemoteStreams((prev) => ({ ...prev, [peerId]: stream })),
-        onPeerClosed: (peerId) =>
+        onPeerClosed: (peerId) => {
+          // Gave up on this connection (or they left); if they're still in
+          // the room the tile stays and says so.
+          setPeerStates((prev) => ({ ...prev, [peerId]: 'closed' }))
           setRemoteStreams((prev) => {
             if (!(peerId in prev)) return prev
             const next = { ...prev }
             delete next[peerId]
             return next
-          }),
+          })
+        },
         onConnectionState: (peerId, state) =>
           setPeerStates((prev) => ({ ...prev, [peerId]: state })),
       })
@@ -180,6 +184,7 @@ export function useCall(roomId, { notify }) {
     micOn,
     camOn,
     sharing: screenStream !== null,
+    shareUnavailable: shareUnavailableReason(), // null, or why not (phone / not https)
     previewStream: screenStream ?? localStream,
     // Everyone else in the room; `stream` is null until (unless) they send media.
     participants: peerIds.map((peerId) => ({

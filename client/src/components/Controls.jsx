@@ -1,6 +1,6 @@
 import { CameraIcon, CameraOffIcon, MicIcon, MicOffIcon, PhoneOffIcon, ScreenIcon } from './icons'
 
-export default function Controls({ micOn, camOn, sharing, onToggleMic, onToggleCam, onShare, onEnd }) {
+export default function Controls({ micOn, camOn, sharing, shareUnavailable, onToggleMic, onToggleCam, onShare, onEnd }) {
   return (
     <div className="bg-white border-t border-slate-100 px-6 py-4 shadow-[0_-4px_24px_rgba(0,0,0,0.06)]">
       <div className="flex items-center justify-center gap-3">
@@ -22,7 +22,9 @@ export default function Controls({ micOn, camOn, sharing, onToggleMic, onToggleC
         />
         <ControlButton
           on={!sharing}
-          onLabel="Share screen"
+          // Phones / http:// pages can't share a screen: dimmed, and tapping explains why.
+          dimmed={Boolean(shareUnavailable)}
+          onLabel={shareUnavailable ?? 'Share screen'}
           offLabel="Stop sharing"
           offRing="ring-blue-200"
           offBg="bg-blue-50"
@@ -42,12 +44,13 @@ export default function Controls({ micOn, camOn, sharing, onToggleMic, onToggleC
   )
 }
 
-function ControlButton({ on, onLabel, offLabel, offRing, offBg = 'bg-red-50', offText = 'text-red-600', onClick, icon }) {
+function ControlButton({ on, onLabel, offLabel, offRing, offBg = 'bg-red-50', offText = 'text-red-600', dimmed = false, onClick, icon }) {
   return (
     <button
       onClick={onClick}
       title={on ? onLabel : offLabel}
-      className={`p-3.5 rounded-full transition-all ring-2 ${
+      aria-disabled={dimmed || undefined}
+      className={`p-3.5 rounded-full transition-all ring-2 ${dimmed ? 'opacity-40' : ''} ${
         on
           ? 'bg-slate-100 hover:bg-slate-200 ring-transparent text-slate-600'
           : `${offBg} ${offText} ring-offset-1 ${offRing}`

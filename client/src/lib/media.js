@@ -4,6 +4,20 @@
 const INSECURE =
   'Camera and mic only work on a secure https:// link — you can still watch and listen'
 
+// Secure page but no camera API: typically a link opened inside an app
+// (WhatsApp, Instagram, Facebook…) whose built-in browser can't use it.
+const UNSUPPORTED_BROWSER =
+  "This browser can't use the camera or mic. If you opened the link from an app, open it in Chrome or Safari instead."
+
+/** Phones and tablets have no screen capture in any browser. */
+export const canShareScreen = () => Boolean(navigator.mediaDevices?.getDisplayMedia)
+
+/** Short reason screen sharing can't work here, or null if it can. */
+export const shareUnavailableReason = () => {
+  if (canShareScreen()) return null
+  return window.isSecureContext ? "Screen sharing isn't available on phones" : 'Screen sharing needs a secure https:// link'
+}
+
 /** "Camera blocked", "No mic found", ... for one device. */
 function deviceProblem(error, device) {
   const Device = device[0].toUpperCase() + device.slice(1)
@@ -27,10 +41,10 @@ function bothProblem(error) {
   switch (error?.name) {
     case 'NotAllowedError':
     case 'SecurityError':
-      return 'Camera and mic are blocked — allow them from the icon in the address bar, then rejoin. You can still watch and listen.'
+      return "Camera and mic are blocked — allow them in this site's settings (the icon next to the address), then rejoin. You can still watch and listen."
     case 'NotFoundError':
     case 'OverconstrainedError':
-      return 'No camera or mic found — you can still watch, listen and share your screen'
+      return `No camera or mic found — you can still ${canShareScreen() ? 'watch, listen and share your screen' : 'watch and listen'}`
     case 'NotReadableError':
     case 'AbortError':
       return 'Camera and mic are in use by another app — close it, then rejoin'
@@ -47,7 +61,7 @@ function bothProblem(error) {
 export async function getLocalMedia() {
   const md = navigator.mediaDevices
   if (!md?.getUserMedia) {
-    return { stream: null, problem: window.isSecureContext ? "This browser can't use a camera or mic" : INSECURE }
+    return { stream: null, problem: window.isSecureContext ? UNSUPPORTED_BROWSER : INSECURE }
   }
 
   let bothError
@@ -79,9 +93,10 @@ export async function getScreen() {
   if (!md?.getDisplayMedia) {
     return {
       stream: null,
-      // Phones (Android Chrome, iOS Safari) have no getDisplayMedia at all.
+      // Phones (Android Chrome, every iOS browser) have no getDisplayMedia
+      // at all; only native apps can capture a phone's screen.
       problem: window.isSecureContext
-        ? "Screen sharing isn't supported in this browser (phones can't share their screen)"
+        ? "Phones and tablets can't share their screen from a browser — share from a computer. You can still watch others' screens here."
         : 'Screen sharing only works on a secure https:// link',
     }
   }

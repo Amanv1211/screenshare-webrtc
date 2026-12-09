@@ -16,7 +16,9 @@ export default function Room() {
   const participantCount = call.participants.length + (joined ? 1 : 0)
 
   return (
-    <div className="h-screen flex flex-col bg-slate-900 relative overflow-hidden">
+    // h-dvh: the visible height on phones, where h-screen (100vh) is taller
+    // than the screen and pushes the controls under the browser's toolbar.
+    <div className="h-dvh flex flex-col bg-slate-900 relative overflow-hidden">
       <RoomHeader roomId={roomId} participantCount={participantCount} />
 
       <main className="flex-1 p-4 overflow-hidden relative">
@@ -29,6 +31,7 @@ export default function Room() {
           micOn={call.micOn}
           camOn={call.camOn}
           sharing={call.sharing}
+          shareUnavailable={call.shareUnavailable}
           onToggleMic={call.toggleMic}
           onToggleCam={call.toggleCam}
           onShare={call.toggleShare}

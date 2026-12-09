@@ -36,10 +36,18 @@ export function createServer(
       });
     },
 
-    /** Close sockets with 1001 "going away", stop accepting, drain HTTP. */
-    close() {
-      signaling.close();
-      return new Promise((resolve) => server.close(() => resolve()));
+    /**
+     * Stop accepting, close call sockets with 1001 "going away" (cutting off
+     * any that don't answer within `graceMs`), then drop remaining HTTP
+     * sockets. Browsers leave sockets open with no request on them (Chrome
+     * pre-connects); left alone they hold server.close() open indefinitely.
+     */
+    async close(graceMs = 1000) {
+      const closed = new Promise((resolve) => server.close(() => resolve()));
+      server.closeIdleConnections();
+      await signaling.close(graceMs);
+      server.closeAllConnections();
+      await closed;
     },
   };
 }

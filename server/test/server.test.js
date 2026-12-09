@@ -1,5 +1,6 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
+import net from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 import { WebSocket } from "ws";
 import { loadConfig } from "../config.js";
@@ -124,6 +125,28 @@ test("WS: heartbeat drops a client that stops answering pings", async () => {
   assert.equal(live.inbox.length, 0);
   live.ws.close();
   await live.closed;
+});
+
+test("close() finishes promptly despite sockets a browser leaves open", async () => {
+  const cfg = { ...loadConfig({ PORT: "0", HOST: "127.0.0.1" }), tls: null };
+  const other = createServer(cfg, { log: silent });
+  const { port } = await other.listen();
+
+  // A pre-connected socket that never sends a request (Chrome does this).
+  const pre = net.connect(port, "127.0.0.1");
+  pre.on("error", () => {});
+  await new Promise((r) => pre.once("connect", r));
+  // A call socket whose client never answers the close frame (asleep).
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/?session_id=shutdown`, { headers: { origin: `http://127.0.0.1:${port}` } });
+  ws.on("error", () => {});
+  await new Promise((r) => ws.once("message", r));
+  ws._socket.pause();
+
+  const t0 = Date.now();
+  await other.close(200);
+  assert.ok(Date.now() - t0 < 2000, `close took ${Date.now() - t0} ms`);
+  pre.destroy();
+  ws.terminate();
 });
 
 test("WS: oversized messages and floods close the socket without crashing", async () => {
