@@ -36,6 +36,23 @@ function readTls(env) {
   return { cert: fs.readFileSync(certFile), key: fs.readFileSync(keyFile) };
 }
 
+/**
+ * Certificate of the authority that signed the server's TLS certificate, for
+ * people to download and trust once per device (GET /ca.crt). Only for
+ * private CAs: leave it unset with a certificate browsers already trust.
+ */
+function readCaCert(env) {
+  if (!env.CA_CERT) return null;
+  const file = path.resolve(ROOT, env.CA_CERT);
+  if (!fs.existsSync(file)) throw new Error(`CA_CERT set but not found: ${file}`);
+  const pem = fs.readFileSync(file, "utf8");
+  const match = pem.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/);
+  if (!match) throw new Error(`CA_CERT is not a PEM certificate: ${file}`);
+  // DER is what phones and Windows install with a tap/double-click.
+  const der = Buffer.from(match[0].replace(/-----[A-Z ]+-----|\s/g, ""), "base64");
+  return der;
+}
+
 function readIceServers(env) {
   if (!env.ICE_SERVERS) return DEFAULT_ICE_SERVERS;
   let servers;
@@ -104,6 +121,7 @@ export function loadConfig(env = process.env) {
     port: int(env, "PORT", 3000, { max: 65535 }),
     host: env.HOST || "0.0.0.0",
     tls: readTls(env),
+    caCert: readCaCert(env), // DER bytes, or null
     distDir: path.join(ROOT, "client", "dist"),
     maxPeers: int(env, "MAX_PEERS", 5, { min: 2, max: 10 }),
     // Signs room links; null → index.js uses a persisted generated secret.

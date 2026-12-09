@@ -45,7 +45,9 @@ mkcert -install
 mkcert localhost 127.0.0.1 <your-local-ip>
 ```
 
-Either rename the files to `app.example.com+3.pem` and `app.example.com+3-key.pem` in the project root, or point `TLS_CERT` and `TLS_KEY` at them. When both files exist the server switches to HTTPS automatically. Each device has to accept the certificate once (**Advanced → Proceed**).
+Either rename the files to `app.example.com+3.pem` and `app.example.com+3-key.pem` in the project root, or point `TLS_CERT` and `TLS_KEY` at them. When both files exist the server switches to HTTPS automatically.
+
+**Every device must trust the certificate, not just click through the warning.** Chrome, Edge and Firefox let a clicked-through page join calls, but Safari (Mac, iPhone, iPad, and every iPhone browser) won't open the call connection to it, so joining fails there. Either use a certificate browsers already trust, or trust the CA on each device: set `CA_CERT` to the CA's certificate (with mkcert: `"$(mkcert -CAROOT)/rootCA.pem"`). The home page then shows **Set up this device**, with the file (`/ca.crt`) and step-by-step instructions for Windows, Mac, iPhone/iPad, Android, Firefox and Linux.
 
 ## Configuration
 
@@ -56,6 +58,7 @@ All settings are optional. Set them as environment variables or copy [.env.examp
 | `PORT` | `3000` | Port to listen on |
 | `HOST` | `0.0.0.0` | Interface to bind to (`127.0.0.1` = this machine only) |
 | `TLS_CERT`, `TLS_KEY` | `app.example.com+3*.pem` | Certificate and key; HTTPS turns on when both exist |
+| `CA_CERT` | — | Private CA that signed the certificate, offered to devices as `/ca.crt` (see HTTPS above). Leave unset with a publicly trusted certificate |
 | `ROOM_SECRET` | generated into `.room-secret` | Signs room links; at least 32 characters. Set it in production and share it across instances |
 | `ROOM_TTL_HOURS` | `24` | How long a new room link is valid (1–720) |
 | `MAX_PEERS` | `5` | People per room (2–10) |
@@ -123,7 +126,8 @@ client/src/
 |---|---|
 | `GET /healthz` | `{ "status": "ok" }`, for load balancers (not rate limited) |
 | `GET /api/config` | `{ iceServers }` for the browser |
-| `GET /api/info` | `{ localIp, port }` for building LAN share links |
+| `GET /api/info` | `{ localIp, port, caCert }` for LAN share links and the device-setup panel |
+| `GET /ca.crt` | The private CA (DER) to install on devices; 404 without `CA_CERT` |
 | `GET /api/new-room` | `{ room, expiresAt }`: a signed room link and its expiry (ms since epoch) |
 
 The signaling protocol is documented in [server/signaling/protocol.js](server/signaling/protocol.js).

@@ -32,7 +32,23 @@ export function createApp(config, { roomLinks }) {
   );
 
   app.get("/api/info", apiLimiter, (req, res) => {
-    res.json({ localIp: lanAddress() ?? "localhost", port: req.socket.localPort });
+    res.json({ localIp: lanAddress() ?? "localhost", port: req.socket.localPort, caCert: Boolean(config.caCert) });
+  });
+
+  // The private certificate authority behind this server's HTTPS certificate.
+  // Installing it once per device removes the security warning, and Safari
+  // (iPhone, iPad and Mac) needs it: it won't open the call connection to a
+  // certificate that was only clicked through. Public by nature: it contains
+  // no key.
+  app.get("/ca.crt", apiLimiter, (req, res) => {
+    if (!config.caCert) return res.status(404).type("text/plain").send("No certificate to install on this server.");
+    res
+      .set({
+        "Content-Type": "application/x-x509-ca-cert",
+        "Content-Disposition": 'attachment; filename="PolicyX-ScreenShare-CA.crt"',
+        "Cache-Control": "no-cache",
+      })
+      .send(config.caCert);
   });
 
   app.get("/api/config", apiLimiter, (req, res) => {

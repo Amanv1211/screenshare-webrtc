@@ -1,9 +1,12 @@
+import { useServerInfo } from '../hooks/useServerInfo'
 import { mediaAllowedHere } from '../lib/media'
 import { appPath } from '../lib/paths'
 import { CameraIcon, PlayIcon, Spinner } from './icons'
 
 export default function JoinDialog({ roomId, joining, onJoin }) {
   const mediaOk = mediaAllowedHere()
+  const info = useServerInfo()
+  const canInstallCert = window.location.protocol === 'https:' && Boolean(info?.caCert)
   return (
     <div className="absolute inset-0 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center z-20 p-6">
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-8 text-center">
@@ -34,6 +37,12 @@ export default function JoinDialog({ roomId, joining, onJoin }) {
         <a href={appPath()} className="block mt-3 w-full text-slate-400 hover:text-slate-600 text-sm py-2 transition-colors">
           ← Back to home
         </a>
+        {canInstallCert && (
+          <p className="mt-2 text-xs text-slate-400 leading-relaxed">
+            Security warning, or stuck joining on Safari/iPhone?{' '}
+            <a href={appPath() + '#setup'} className="font-semibold text-blue-600 hover:underline">Set up this device</a>
+          </p>
+        )}
       </div>
     </div>
   )

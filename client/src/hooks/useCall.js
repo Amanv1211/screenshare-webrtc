@@ -89,10 +89,17 @@ export function useCall(roomLink, { notify }) {
       let refused = false // the server said why (e.g. room full); keep that message
       signaling = new SignalingClient(roomLink, {
         onStatus: (status) => {
-          if (status === 'reconnecting') notifyRef.current('Connection lost — reconnecting…')
+          // Never got in at all: on https that's usually the certificate
+          // (Safari won't connect to one that was only clicked through).
+          const cantConnect =
+            window.location.protocol === 'https:'
+              ? "Can't connect to the call. If you saw a security warning, leave the call and tap Set up this device on the home page."
+              : "Can't connect to the call server."
+          if (status === 'reconnecting')
+            notifyRef.current(wasConnected ? 'Connection lost — reconnecting…' : cantConnect + ' Retrying…')
           if (status === 'connected' && wasConnected) notifyRef.current('Reconnected')
           if (status === 'disconnected' && !refused)
-            notifyRef.current('Disconnected from the server. Refresh to try again.')
+            notifyRef.current(wasConnected ? 'Disconnected from the server. Refresh to try again.' : cantConnect)
           if (status === 'connected') wasConnected = true
         },
         onMessage: (msg) => {

@@ -1,6 +1,11 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import net from "node:net";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { X509Certificate } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { WebSocket } from "ws";
 import { loadConfig } from "../config.js";
@@ -167,6 +172,36 @@ test("WS: heartbeat drops a client that stops answering pings", async () => {
   assert.equal(live.inbox.length, 0);
   live.ws.close();
   await live.closed;
+});
+
+test("HTTP: the private CA is offered for download only when configured", async () => {
+  // Not configured (the default): nothing to install.
+  assert.equal((await fetch(`${origin}/ca.crt`)).status, 404);
+  assert.equal((await (await fetch(`${origin}/api/info`)).json()).caCert, false);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ca-test-"));
+  const caFile = path.join(dir, "ca.pem");
+  execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=Test CA",
+    "-keyout", path.join(dir, "ca-key.pem"), "-out", caFile], { stdio: "ignore" });
+  assert.throws(() => loadConfig({ CA_CERT: path.join(dir, "missing.pem") }), /CA_CERT set but not found/);
+  fs.writeFileSync(path.join(dir, "junk.pem"), "not a certificate");
+  assert.throws(() => loadConfig({ CA_CERT: path.join(dir, "junk.pem") }), /not a PEM certificate/);
+
+  const cfg = { ...loadConfig({ PORT: "0", HOST: "127.0.0.1", CA_CERT: caFile }), tls: null };
+  const other = createServer(cfg, { log: silent });
+  const { port } = await other.listen();
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/ca.crt`);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("content-type"), "application/x-x509-ca-cert");
+    assert.match(res.headers.get("content-disposition"), /attachment; filename="PolicyX-ScreenShare-CA.crt"/);
+    const served = new X509Certificate(Buffer.from(await res.arrayBuffer())); // DER
+    assert.equal(served.fingerprint256, new X509Certificate(fs.readFileSync(caFile)).fingerprint256);
+    assert.equal((await (await fetch(`http://127.0.0.1:${port}/api/info`)).json()).caCert, true);
+  } finally {
+    await other.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("people in a room keep getting renewed links, so long meetings outlive the original", async () => {

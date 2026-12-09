@@ -1,25 +1,30 @@
-import { useState, useEffect } from 'react'
-import { createRoom as requestRoom, fetchServerInfo, roomUrl } from '../lib/api'
+import { useState } from 'react'
+import DeviceSetup from '../components/DeviceSetup'
+import { useServerInfo } from '../hooks/useServerInfo'
+import { createRoom as requestRoom, roomUrl } from '../lib/api'
 import { isRoomLinkExpired, parseRoomLink, roomLinkFromInput } from '../lib/ids'
 
+// Opened on this machine itself: "localhost" means nothing to other devices.
+const LOOPBACK = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/
+
 export default function Home() {
-  // Host for links sent to OTHER devices (the LAN address when known). You
-  // yourself stay on the address you opened: moving from localhost to
+  const info = useServerInfo()
+  // Host for links sent to OTHER devices. Normally the address this page was
+  // opened at (a name or IP others can reach, and the one the certificate is
+  // for); only when opened as localhost, the server's LAN address instead.
+  // You yourself stay on the address you opened: moving from localhost to
   // http://<LAN-IP> would turn this page insecure and switch off your mic.
-  const [serverHost, setServerHost] = useState(window.location.host)
+  const serverHost =
+    LOOPBACK.test(window.location.hostname) && info && info.localIp !== 'localhost'
+      ? `${info.localIp}:${info.port}`
+      : window.location.host
+  const canInstallCert = window.location.protocol === 'https:' && Boolean(info?.caCert)
+  const [showSetup, setShowSetup] = useState(() => window.location.hash === '#setup')
   const [roomLink, setRoomLink] = useState(null) // signed link of the room just created
   const [joinInput, setJoinInput] = useState('')
   const [creating, setCreating] = useState(false)
   const [copied, setCopied] = useState(false)
   const [error, setError] = useState('')
-
-  useEffect(() => {
-    fetchServerInfo()
-      .then(({ localIp, port }) => {
-        if (localIp !== 'localhost') setServerHost(`${localIp}:${port}`)
-      })
-      .catch(() => {})
-  }, [])
 
   const shareUrl = roomLink && roomUrl(roomLink, serverHost)
   const expiresAt = roomLink && parseRoomLink(roomLink).expiresAt
@@ -159,11 +164,17 @@ export default function Home() {
 
         </div>
 
-        {/* SSL note — only relevant when serving the self-signed cert */}
-        {window.location.protocol === 'https:' && (
-          <p className="mt-5 text-center text-xs text-slate-400 leading-relaxed px-4">
-            Self-signed SSL — click <span className="font-medium text-slate-500">Advanced → Proceed</span> once per device to allow camera & mic.
-          </p>
+        {/* Private certificate: each device installs it once (see DeviceSetup) */}
+        {canInstallCert && (
+          <div className="mt-5 space-y-3">
+            <p className="text-center text-xs text-slate-400 leading-relaxed px-4">
+              Seeing a security warning, or can't join from Safari or an iPhone?{' '}
+              <button onClick={() => setShowSetup((v) => !v)} className="font-semibold text-blue-600 hover:underline">
+                {showSetup ? 'Hide' : 'Set up this device'}
+              </button>
+            </p>
+            {showSetup && <DeviceSetup />}
+          </div>
         )}
       </div>
     </div>
