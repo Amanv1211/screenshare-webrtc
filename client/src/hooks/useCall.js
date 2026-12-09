@@ -21,7 +21,11 @@ export function useCall(roomId, { notify }) {
   const [screenStream, setScreenStream] = useState(null)
   const [micOn, setMicOn] = useState(false)
   const [camOn, setCamOn] = useState(false)
+  // Who is in the room comes from the server, not from media: someone with no
+  // camera/mic sends no tracks but must still show up.
+  const [peerIds, setPeerIds] = useState([])
   const [remoteStreams, setRemoteStreams] = useState({}) // peerId → MediaStream
+  const [peerStates, setPeerStates] = useState({}) // peerId → RTCPeerConnectionState
 
   const meshRef = useRef(null)
   const signalingRef = useRef(null)
@@ -63,6 +67,8 @@ export function useCall(roomId, { notify }) {
             delete next[peerId]
             return next
           }),
+        onConnectionState: (peerId, state) =>
+          setPeerStates((prev) => ({ ...prev, [peerId]: state })),
       })
       // Media was picked during Join; screen share may have started meanwhile.
       mesh.setLocalStream(localRef.current)
@@ -85,9 +91,16 @@ export function useCall(roomId, { notify }) {
               // has already dropped our old one: start the mesh over.
               mesh.removeAllPeers()
               msg.peers.forEach((id) => mesh.addPeer(id, false))
+              setPeerIds(msg.peers)
               break
-            case 'peer_joined': mesh.addPeer(msg.peerId, true); break
-            case 'peer_left': mesh.removePeer(msg.peerId); break
+            case 'peer_joined':
+              mesh.addPeer(msg.peerId, true)
+              setPeerIds((prev) => (prev.includes(msg.peerId) ? prev : [...prev, msg.peerId]))
+              break
+            case 'peer_left':
+              mesh.removePeer(msg.peerId)
+              setPeerIds((prev) => prev.filter((id) => id !== msg.peerId))
+              break
             case 'error': refused = true; notifyRef.current(msg.message); break
             default: mesh.handleSignal(msg)
           }
@@ -104,6 +117,8 @@ export function useCall(roomId, { notify }) {
       mesh?.close()
       meshRef.current = null
       signalingRef.current = null
+      setPeerIds([])
+      setPeerStates({})
     }
   }, [roomId, inCall])
 
@@ -166,7 +181,12 @@ export function useCall(roomId, { notify }) {
     camOn,
     sharing: screenStream !== null,
     previewStream: screenStream ?? localStream,
-    remoteStreams,
+    // Everyone else in the room; `stream` is null until (unless) they send media.
+    participants: peerIds.map((peerId) => ({
+      peerId,
+      stream: remoteStreams[peerId] ?? null,
+      state: peerStates[peerId] ?? 'new',
+    })),
     join,
     toggleMic,
     toggleCam,

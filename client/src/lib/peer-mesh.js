@@ -31,14 +31,20 @@ export class PeerMesh {
   #send
   #onRemoteStream
   #onPeerClosed
+  #onConnectionState
   #localStream = null // camera/mic
   #screenTrack = null
 
-  constructor({ iceServers, send, onRemoteStream, onPeerClosed }) {
+  /**
+   * @param {{ iceServers, send, onRemoteStream, onPeerClosed,
+   *           onConnectionState?: (peerId: string, state: RTCPeerConnectionState) => void }} options
+   */
+  constructor({ iceServers, send, onRemoteStream, onPeerClosed, onConnectionState }) {
     this.#iceServers = iceServers
     this.#send = send
     this.#onRemoteStream = onRemoteStream
     this.#onPeerClosed = onPeerClosed
+    this.#onConnectionState = onConnectionState ?? (() => {})
   }
 
   // ── Local media ───────────────────────────────────────────
@@ -124,6 +130,7 @@ export class PeerMesh {
     }
 
     pc.onconnectionstatechange = () => {
+      if (this.#peers.get(peerId) === peer) this.#onConnectionState(peerId, pc.connectionState)
       switch (pc.connectionState) {
         case 'connected':
           clearTimeout(peer.recoveryTimer)

@@ -13,14 +13,14 @@ export default function Room() {
   const call = useCall(roomId, { notify })
 
   const joined = call.phase === 'joined'
-  const participantCount = Object.keys(call.remoteStreams).length + (joined ? 1 : 0)
+  const participantCount = call.participants.length + (joined ? 1 : 0)
 
   return (
     <div className="h-screen flex flex-col bg-slate-900 relative overflow-hidden">
       <RoomHeader roomId={roomId} participantCount={participantCount} />
 
       <main className="flex-1 p-4 overflow-hidden relative">
-        <VideoGrid remoteStreams={call.remoteStreams} />
+        <VideoGrid participants={call.participants} />
         {joined && <LocalPreview stream={call.previewStream} showCamOff={!call.camOn && !call.sharing} />}
       </main>
 
