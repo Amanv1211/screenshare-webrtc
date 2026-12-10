@@ -1,4 +1,36 @@
 @import 'tailwindcss';
+/* PolicyX's brand font (Open Sans SemiBold and Bold, plus Regular for body
+   text), bundled with the app: the CSP only allows our own origin. */
+@import '@fontsource/open-sans/latin-400.css';
+@import '@fontsource/open-sans/latin-600.css';
+@import '@fontsource/open-sans/latin-700.css';
+
+/* PolicyX brand colours (policyx.com/about/brand-collateral):
+   blue RGB(0, 76, 207) = #004CCF and orange RGB(251, 133, 0) = #FB8500.
+   The other shades are tints and shades of those two, for hover states,
+   backgrounds and borders. */
+@theme {
+  --font-sans: 'Open Sans', ui-sans-serif, system-ui, sans-serif;
+
+  --color-brand-50: #ebf2ff;
+  --color-brand-100: #d6e4ff;
+  --color-brand-200: #adc8fa;
+  --color-brand-300: #7fa6f2;
+  --color-brand-400: #4a80e6;
+  --color-brand-500: #1a5fdb;
+  --color-brand-600: #004ccf;
+  --color-brand-700: #003eaa;
+  --color-brand-800: #003185;
+  --color-brand-900: #002466;
+
+  --color-accent-50: #fff4e5;
+  --color-accent-100: #ffe6c2;
+  --color-accent-300: #ffb85c;
+  --color-accent-400: #ff9d2e;
+  --color-accent-500: #fb8500;
+  --color-accent-600: #db7400;
+  --color-accent-700: #b35f00;
+}
 
 /* client/dist is committed, so Tailwind would scan the previous build's
    bundle for class names: stale classes and a different CSS hash every build. */

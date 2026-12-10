@@ -24,7 +24,8 @@ test("room links: unguessable, signed, expiring", () => {
   for (const bad of [
     `${b.roomId}.${exp}.${sig}`, // signature from another room
     `${id}.${Number(exp) + 1}.${sig}`, // edited expiry
-    `${id}.${exp}.${sig.slice(0, -1)}A`, // edited signature
+    // edited signature (the last character only takes A/Q/g/w, so pick another one)
+    `${id}.${exp}.${sig.slice(0, -1)}${sig.endsWith("A") ? "Q" : "A"}`,
     createRoomLinks({ secret: "t".repeat(32), ttlSeconds: 3600 }).issue(now).token, // other secret
     "abc123", "", null, undefined, 42,
   ]) {

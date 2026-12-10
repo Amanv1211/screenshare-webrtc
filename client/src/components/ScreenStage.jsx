@@ -83,7 +83,7 @@ export default function ScreenStage({ presenter, onStopShare }) {
           <span className="font-mono">{presenter.peerId}</span> is presenting
         </span>
         {presenter.host && (
-          <span className="flex items-center gap-1 text-amber-300 font-semibold">
+          <span className="flex items-center gap-1 text-accent-400 font-semibold">
             <StarIcon className="w-3.5 h-3.5" /> Host
           </span>
         )}

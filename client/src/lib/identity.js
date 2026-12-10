@@ -45,3 +45,19 @@ export function hostKeyFor(roomId) {
     return null
   }
 }
+
+/** Every room this browser created, with its host key (to list their recordings). */
+export function allHostKeys() {
+  const prefix = hostKeyName('')
+  const rooms = []
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const name = localStorage.key(i)
+      if (!name?.startsWith(prefix)) continue
+      const roomId = name.slice(prefix.length)
+      const hostKey = localStorage.getItem(name)
+      if (/^[A-Za-z0-9_-]{22}$/.test(roomId) && HOST_KEY_RE.test(hostKey ?? '')) rooms.push({ roomId, hostKey })
+    }
+  } catch { /* storage unavailable */ }
+  return rooms
+}

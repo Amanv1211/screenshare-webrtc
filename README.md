@@ -6,6 +6,8 @@ A self-hosted, peer-to-peer video calling app built with WebRTC, Node.js and Rea
 
 - Multi-user rooms (full mesh: every person connects to every other)
 - Video, audio and screen sharing; camera and mic are optional
+- One presenter at a time: their screen fills most of the window, with the cameras in a column beside it
+- The room's creator (host) can remove people and record the call (720p MP4, saved on the server)
 - Shareable room links that work across your local network
 - No external services required; everything is configured through environment variables
 - Hardened signaling: origin checks, strict message validation, rate and size limits, CSP
@@ -67,6 +69,10 @@ All settings are optional. Set them as environment variables or copy [.env.examp
 | `TRUST_PROXY` | `0` | Number of reverse-proxy hops to trust for client IPs |
 | `WS_CONNECTIONS_PER_MIN` | `600` | Call connections allowed per client IP per minute |
 | `API_PER_MIN`, `HTTP_PER_MIN`, `NEW_ROOM_PER_MIN` | `600`, `600`, `120` | Other per-IP request limits |
+| `RECORDINGS_DIR` | `recordings` | Where call recordings are saved (relative to the app folder, or absolute) |
+| `MAX_RECORDINGS` | `3` | Calls that can be recorded at the same time (1–50) |
+| `RECORDING_MIN_FREE_GB` | `5` | Don't start, and stop, a recording when the disk has less free space than this |
+| `RECORDING_MAX_GB` | `8` | Largest single recording (720p is roughly 1 GB an hour) |
 
 Invalid values stop the server at startup with a clear message.
 
@@ -93,8 +99,19 @@ Anyone holding a valid link can join, so share links only inside the team. Chang
 |---|---|
 | Mic | Mute / unmute |
 | Camera | Camera on / off |
-| Share screen | Send your screen instead of your camera |
-| End call | Leave the room |
+| Share screen | Present your screen (one person at a time); your camera stays on beside it |
+| Record | Host only, desktop browsers: record the call; everyone sees a red **REC** timer |
+| End call | Leave the room (a recording in progress is saved first) |
+
+## Recording
+
+The host's browser records the call the way everyone sees it: while someone presents, their screen large with the cameras in a column; otherwise the camera grid. It's 1280×720 at 30 fps, with everyone's audio mixed and a date/time stamp in the corner. The browser uploads it to the server every 4 seconds while recording, so if the browser crashes, only the last few seconds are lost. The server needs no extra CPU for media while recording.
+
+- **Files:** `RECORDINGS_DIR/<roomId>_<YYYY-MM-DD>_<HH-MM-SS>.mp4`, in the server's local time. The offline installer uses `/var/lib/screenshare/recordings`.
+- **ffmpeg:** when the recording ends, the server makes it a standard, seekable MP4 (H.264 + AAC). Chrome/Edge recordings are only rewrapped, which takes seconds. Firefox records WebM, which is re-encoded at low priority. Without ffmpeg the browser's own file is kept: Chrome/Edge files play fine, but Firefox ones may not show their length.
+- **Who can see them:** only the host. The home page lists recordings of rooms created in that browser (the server checks the room's host key). Play/download links are signed and expire after 2 hours.
+- **Not yet:** automatic deletion. Remove old files from the folder by hand.
+- Keep the host's recording tab open. If it's closed mid-call, the server saves what it received after 30 seconds without uploads.
 
 ## Project structure
 
@@ -109,13 +126,16 @@ server/
   signaling/protocol.js wire protocol and message validation
   signaling/local-hub.js  delivers messages to sockets in this process
   rooms/memory-store.js room membership (async RoomStore interface)
-  rooms/room-links.js   signed, expiring room links
+  rooms/room-links.js   signed, expiring room links (and recording download links)
+  recordings/store.js   recording uploads → files; ffmpeg finishing; listing
   lib/                  rate limiter, network helpers
   test/                 node:test unit and integration tests
 client/src/
   lib/peer-mesh.js      RTCPeerConnection per peer, perfect negotiation
   lib/signaling.js      WebSocket client and message validation
   lib/api.js            HTTP API calls
+  lib/recorder.js       draws the call on a 720p canvas and records it (MediaRecorder)
+  lib/recording-upload.js  sends recording chunks in order, with retries
   hooks/useCall.js      call state for React (join, mute, share, leave)
   components/, pages/   UI only
 ```
@@ -128,7 +148,11 @@ client/src/
 | `GET /api/config` | `{ iceServers }` for the browser |
 | `GET /api/info` | `{ localIp, port, caCert }` for LAN share links and the device-setup panel |
 | `GET /ca.crt` | The private CA (DER) to install on devices; 404 without `CA_CERT` |
-| `GET /api/new-room` | `{ room, expiresAt }`: a signed room link and its expiry (ms since epoch) |
+| `GET /api/new-room` | `{ room, expiresAt, hostKey }`: a signed room link, its expiry (ms since epoch), and the key that makes this browser its host |
+| `POST /api/recordings/:id/chunk?seq=n` | Host's browser: next piece of a recording (`Authorization: Bearer <upload token>` from `record_started`) |
+| `POST /api/recordings/:id/finish` | Host's browser: the recording ended |
+| `POST /api/recordings/list` | `{ rooms: [{ roomId, hostKey }] }` → `{ recordings }` for those rooms, with signed links |
+| `GET /recordings/:name?exp=&sig=` | A recording (`&download=1` to download) |
 
 The signaling protocol is documented in [server/signaling/protocol.js](server/signaling/protocol.js).
 

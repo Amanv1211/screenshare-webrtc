@@ -15,7 +15,7 @@ export default function RemovedDialog() {
         </p>
         <a
           href={appPath()}
-          className="block w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 rounded-xl transition-colors"
+          className="block w-full bg-brand-600 hover:bg-brand-700 text-white font-semibold py-3 rounded-xl transition-colors"
         >
           Back to home
         </a>

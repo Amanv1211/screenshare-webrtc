@@ -26,7 +26,12 @@ export default function Room() {
     // h-dvh: the visible height on phones, where h-screen (100vh) is taller
     // than the screen and pushes the controls under the browser's toolbar.
     <div className="h-dvh flex flex-col bg-slate-900 relative overflow-hidden">
-      <RoomHeader roomId={shortId} participantCount={participantCount} isHost={joined && call.isHost} />
+      <RoomHeader
+        roomId={shortId}
+        participantCount={participantCount}
+        isHost={joined && call.isHost}
+        recordingSince={joined ? call.recording.since : null}
+      />
 
       <main className="flex-1 p-4 overflow-hidden relative">
         <VideoGrid
@@ -50,6 +55,9 @@ export default function Room() {
           onToggleMic={call.toggleMic}
           onToggleCam={call.toggleCam}
           onShare={call.toggleShare}
+          // Host only, on desktop browsers that can record.
+          recording={call.isHost && call.recording.available ? call.recording.state : null}
+          onRecord={call.toggleRecording}
           onEnd={call.leave}
         />
       )}

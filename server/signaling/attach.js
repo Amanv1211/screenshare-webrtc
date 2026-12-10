@@ -49,9 +49,10 @@ function isAllowedOrigin(req, config) {
  * @param {{ config, rooms: import("../rooms/memory-store.js").MemoryRoomStore,
  *           hub: import("./local-hub.js").LocalHub,
  *           roomLinks: ReturnType<import("../rooms/room-links.js").createRoomLinks>,
+ *           recordings: import("../recordings/store.js").RecordingStore,
  *           log?: Console }} deps
  */
-export function attachSignaling(server, { config, rooms, hub, roomLinks, log = console }) {
+export function attachSignaling(server, { config, rooms, hub, roomLinks, recordings, log = console }) {
   const { limits } = config;
   const wss = new WebSocketServer({ noServer: true, maxPayload: limits.wsMaxPayloadBytes });
   // Per room, in this process: who is connected, who may remove people, which browser each
@@ -66,6 +67,13 @@ export function attachSignaling(server, { config, rooms, hub, roomLinks, log = c
     if (!state) roomState.set(roomId, (state = { peers: new Set(), hosts: new Set(), clients: new Map(), removed: new Set(), screen: null }));
     return state;
   };
+
+  // Everyone in a room sees when it's being recorded (and since when).
+  const announceRecording = (roomId) => {
+    const message = { type: "recording", startedAt: recordings.activeFor(roomId)?.startedAt ?? null };
+    for (const id of roomState.get(roomId)?.peers ?? []) hub.send(roomId, id, message);
+  };
+  recordings.on("change", announceRecording);
 
   const connectionLimiter = new FixedWindowLimiter({
     limit: limits.wsConnectionsPerMin,
@@ -189,6 +197,7 @@ export function attachSignaling(server, { config, rooms, hub, roomLinks, log = c
     ws.send(
       JSON.stringify({
         type: "init", peerId, peers: membership.peers, link: freshLink(), hosts: [...state.hosts], screen: state.screen,
+        recording: recordings.activeFor(roomId)?.startedAt ?? null,
       }),
     );
     const renewal = setInterval(() => {
@@ -246,6 +255,17 @@ export function attachSignaling(server, { config, rooms, hub, roomLinks, log = c
       announceScreen(state);
     };
 
+    /** Host only: start recording. The browser records and uploads (see http/app.js). */
+    const startRecording = async (mimeType) => {
+      if (!isHost) {
+        hub.send(roomId, peerId, { type: "record_denied", message: "Only the host can record this call." });
+        return;
+      }
+      const r = await recordings.start(roomId, mimeType);
+      if (r.ok) hub.send(roomId, peerId, { type: "record_started", id: r.id, token: r.token });
+      else hub.send(roomId, peerId, { type: "record_denied", message: r.message });
+    };
+
     let windowStart = Date.now();
     let count = 0;
     ws.on("message", (raw, isBinary) => {
@@ -269,6 +289,13 @@ export function attachSignaling(server, { config, rooms, hub, roomLinks, log = c
       if (data?.type === "kick") return kick(data.peerId);
       if (data?.type === "share_start") return startShare(data.streamId);
       if (data?.type === "share_stop") return stopShare();
+      if (data?.type === "record_start") {
+        startRecording(data.mimeType).catch((err) => {
+          log.error("recording: start failed", err);
+          hub.send(roomId, peerId, { type: "record_denied", message: "The server couldn't start recording." });
+        });
+        return;
+      }
       const signal = sanitizeSignal(data);
       if (signal) hub.send(roomId, signal.to, { ...signal.message, from: peerId });
     });
@@ -284,6 +311,7 @@ export function attachSignaling(server, { config, rooms, hub, roomLinks, log = c
      */
     close(graceMs = 1000) {
       server.off("upgrade", onUpgrade);
+      recordings.off("change", announceRecording);
       clearInterval(heartbeat);
       connectionLimiter.stop();
       hub.closeAll(1001, "Server shutting down");

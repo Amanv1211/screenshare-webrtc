@@ -152,6 +152,20 @@ export function loadConfig(env = process.env) {
       // a vanished client frees its slot instead of lingering as a ghost.
       wsHeartbeatMs: 30_000,
     }),
+    // Calls recorded by the host's browser are uploaded here as they go, and
+    // saved as <roomId>_<date>_<time>.mp4 (see recordings/store.js).
+    recordings: Object.freeze({
+      dir: path.resolve(ROOT, env.RECORDINGS_DIR || "recordings"),
+      // At once, across all rooms (each ~2.5 Mbps of upload, plus a
+      // conversion on this machine at the end).
+      maxActive: int(env, "MAX_RECORDINGS", 3, { min: 1, max: 50 }),
+      // Refuse to start (or continue) when the disk gets this full.
+      minFreeBytes: int(env, "RECORDING_MIN_FREE_GB", 5, { min: 1 }) * 1024 ** 3,
+      // One recording can't grow past this (~7 h of 720p).
+      maxBytes: int(env, "RECORDING_MAX_GB", 8, { min: 1 }) * 1024 ** 3,
+      // No upload for this long (tab closed, laptop asleep): save what arrived.
+      idleMs: 30_000,
+    }),
     shutdownTimeoutMs: 10_000,
   });
 }

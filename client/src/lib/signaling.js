@@ -2,11 +2,19 @@ import { isPeerId, parseRoomLink } from './ids'
 import { appPath } from './paths'
 
 // Messages the server itself sends; these never carry `from`.
-const SERVER_TYPES = new Set(['init', 'peer_joined', 'peer_left', 'link', 'error', 'kicked', 'screen', 'share_denied'])
+const SERVER_TYPES = new Set([
+  'init', 'peer_joined', 'peer_left', 'link', 'error', 'kicked', 'screen', 'share_denied',
+  'recording', 'record_started', 'record_denied',
+])
 // Messages relayed from another peer; the server always stamps `from`.
 const RELAY_TYPES = new Set(['offer', 'answer', 'candidate'])
 // The MediaStream id a presenter's screen arrives in (see server/signaling/attach.js).
 const STREAM_ID_RE = /^[A-Za-z0-9{}-]{1,64}$/
+
+/** Since when the call is being recorded (ms), or null. */
+const parseRecording = (v) => (Number.isSafeInteger(v) && v > 0 ? v : null)
+const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/
+const RECORDING_ID_RE = /^[A-Za-z0-9_-]{22}$/
 
 /** Who is presenting: { peerId, streamId }, or null for nobody (or anything malformed). */
 function parseScreen(screen) {
@@ -25,8 +33,11 @@ export function parseMessage(raw) {
 
   if (SERVER_TYPES.has(msg.type)) {
     if (msg.from !== undefined) return null
-    if (msg.type === 'error' || msg.type === 'kicked' || msg.type === 'share_denied')
+    if (msg.type === 'error' || msg.type === 'kicked' || msg.type === 'share_denied' || msg.type === 'record_denied')
       return typeof msg.message === 'string' ? msg : null
+    if (msg.type === 'recording') return { type: 'recording', startedAt: parseRecording(msg.startedAt) }
+    if (msg.type === 'record_started')
+      return RECORDING_ID_RE.test(msg.id ?? '') && TOKEN_RE.test(msg.token ?? '') ? { type: msg.type, id: msg.id, token: msg.token } : null
     if (msg.type === 'screen') return { type: 'screen', screen: parseScreen(msg) }
     // A renewed link for the room we're in (see server/signaling/attach.js).
     if (msg.type === 'link') return parseRoomLink(msg.link) ? msg : null
@@ -36,7 +47,10 @@ export function parseMessage(raw) {
       const hosts = Array.isArray(msg.hosts) ? msg.hosts.filter(isPeerId) : []
       const { link, ...rest } = msg
       const screen = parseScreen(msg.screen)
-      return parseRoomLink(link) ? { ...rest, peers, hosts, screen, link } : { ...rest, peers, hosts, screen }
+      const recording = parseRecording(msg.recording)
+      return parseRoomLink(link)
+        ? { ...rest, peers, hosts, screen, recording, link }
+        : { ...rest, peers, hosts, screen, recording }
     }
     if (msg.type === 'peer_joined') return { ...msg, host: msg.host === true }
     return msg

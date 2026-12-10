@@ -7,6 +7,7 @@ import { attachSignaling } from "./signaling/attach.js";
 import { LocalHub } from "./signaling/local-hub.js";
 import { MemoryRoomStore } from "./rooms/memory-store.js";
 import { createRoomLinks } from "./rooms/room-links.js";
+import { RecordingStore } from "./recordings/store.js";
 
 /**
  * Wire the app together. Dependencies can be swapped (e.g. a shared room
@@ -25,16 +26,18 @@ export function createServer(
     secret: config.roomSecret ?? randomBytes(32),
     ttlSeconds: config.roomTtlSeconds,
   });
-  const app = createApp(config, { roomLinks });
+  const recordings = new RecordingStore(config.recordings, { log });
+  const app = createApp(config, { roomLinks, recordings });
   const server = config.tls ? https.createServer(config.tls, app) : http.createServer(app);
   // Over TLS, a plain http:// visit to the same port gets a redirect to https://.
   const plain = config.tls ? redirectPlainHttp(server) : null;
-  const signaling = attachSignaling(server, { config, rooms, hub, roomLinks, log });
+  const signaling = attachSignaling(server, { config, rooms, hub, roomLinks, recordings, log });
 
   return {
     server,
     rooms,
     roomLinks,
+    recordings,
 
     /** @returns {Promise<import("node:net").AddressInfo>} */
     listen() {
@@ -42,6 +45,8 @@ export function createServer(
         server.once("error", reject);
         server.listen(config.port, config.host, () => {
           server.off("error", reject);
+          // Recordings cut off by a restart are finished in the background.
+          recordings.recover().catch((err) => log.error("recordings: recovery failed", err));
           resolve(server.address());
         });
       });
@@ -58,6 +63,7 @@ export function createServer(
       plain?.closePending();
       server.closeIdleConnections();
       await signaling.close(graceMs);
+      await recordings.close();
       server.closeAllConnections();
       await closed;
     },

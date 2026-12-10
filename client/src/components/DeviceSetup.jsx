@@ -88,7 +88,7 @@ export default function DeviceSetup() {
       <a
         href={appPath('ca.crt')}
         download="PolicyX-ScreenShare-CA.crt"
-        className="flex items-center justify-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2.5 rounded-lg transition-colors"
+        className="flex items-center justify-center gap-1.5 bg-brand-600 hover:bg-brand-700 text-white font-semibold py-2.5 rounded-lg transition-colors"
       >
         Download certificate
       </a>

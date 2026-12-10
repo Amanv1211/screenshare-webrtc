@@ -114,7 +114,7 @@ export default function VideoTile({ stream, peerId, state, host = false, onRemov
         // Any tap turns the sound on (useMediaStream listens for it); this
         // button just tells people to tap.
         <button
-          className={`absolute left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-blue-600 text-white font-medium rounded-full shadow-lg whitespace-nowrap ${
+          className={`absolute left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-brand-600 text-white font-medium rounded-full shadow-lg whitespace-nowrap ${
             compact ? 'top-1.5 text-[11px] px-2 py-1' : 'top-3 text-sm px-3.5 py-2'
           }`}
         >
@@ -128,7 +128,7 @@ export default function VideoTile({ stream, peerId, state, host = false, onRemov
       >
         <span className="font-mono">{peerId}</span>
         {host && (
-          <span className="flex items-center gap-1 text-amber-300 font-semibold">
+          <span className="flex items-center gap-1 text-accent-400 font-semibold">
             <StarIcon className="w-3.5 h-3.5" /> Host
           </span>
         )}

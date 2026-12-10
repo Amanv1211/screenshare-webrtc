@@ -1,5 +1,7 @@
 import { useState } from 'react'
+import logo from '../assets/brand/policyx-logo-tagline.png'
 import DeviceSetup from '../components/DeviceSetup'
+import RecordingsList from '../components/RecordingsList'
 import { useServerInfo } from '../hooks/useServerInfo'
 import { createRoom as requestRoom, roomUrl } from '../lib/api'
 import { saveHostKey } from '../lib/identity'
@@ -65,18 +67,13 @@ export default function Home() {
   }
 
   return (
-    <div className="min-h-screen bg-linear-to-br from-slate-50 via-white to-blue-50 flex items-center justify-center p-6">
+    <div className="min-h-screen bg-linear-to-br from-slate-50 via-white to-brand-50 flex items-center justify-center p-6">
       <div className="w-full max-w-md">
         {/* Brand */}
         <div className="text-center mb-8">
-          <div className="inline-flex items-center justify-center w-14 h-14 bg-blue-600 rounded-2xl shadow-lg shadow-blue-200 mb-4">
-            <svg className="w-7 h-7 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
-                d="M15 10l4.553-2.069A1 1 0 0121 8.82v6.36a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
-            </svg>
-          </div>
-          <h1 className="text-3xl font-bold text-gray-900 tracking-tight">VideoCall</h1>
-          <p className="text-gray-400 mt-1 text-sm">Peer-to-peer · Video · Audio · Screen Share</p>
+          <img src={logo} alt="PolicyX.com: Insurance Experts, No Gimmicks." className="w-56 sm:w-64 h-auto mx-auto mb-6" />
+          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Screen Share</h1>
+          <p className="text-slate-500 mt-1 text-sm">Video calls and screen sharing for the PolicyX team</p>
         </div>
 
         {/* Card */}
@@ -86,7 +83,7 @@ export default function Home() {
           <button
             onClick={createRoom}
             disabled={creating}
-            className="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-semibold py-3.5 rounded-xl transition-all disabled:opacity-60 shadow-xs shadow-blue-200"
+            className="w-full flex items-center justify-center gap-2 bg-brand-600 hover:bg-brand-700 active:bg-brand-800 text-white font-semibold py-3.5 rounded-xl transition-all disabled:opacity-60 shadow-xs shadow-brand-200"
           >
             {creating
               ? <span className="w-5 h-5 border-2 border-white/40 border-t-white rounded-full animate-spin" />
@@ -99,19 +96,19 @@ export default function Home() {
 
           {/* Share panel */}
           {shareUrl && (
-            <div className="bg-blue-50 border border-blue-100 rounded-xl p-4 space-y-3">
-              <p className="text-xs font-semibold text-blue-600 uppercase tracking-widest">Room created</p>
+            <div className="bg-brand-50 border border-brand-100 rounded-xl p-4 space-y-3">
+              <p className="text-xs font-semibold text-brand-600 uppercase tracking-widest">Room created</p>
               <p className="text-xs text-slate-500">
                 Only people with this link can join. New people can join until{' '}
                 {new Date(expiresAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}; anyone already
                 in the call can stay as long as they like.
               </p>
-              <div className="flex items-center gap-2 bg-white border border-blue-100 rounded-lg px-3 py-2.5">
+              <div className="flex items-center gap-2 bg-white border border-brand-100 rounded-lg px-3 py-2.5">
                 <span className="flex-1 text-xs text-gray-500 truncate font-mono">{shareUrl}</span>
                 <button
                   onClick={copyLink}
                   className={`text-xs font-semibold px-2.5 py-1 rounded-lg transition-colors whitespace-nowrap ${
-                    copied ? 'bg-green-100 text-green-700' : 'bg-blue-100 text-blue-700 hover:bg-blue-200'
+                    copied ? 'bg-green-100 text-green-700' : 'bg-brand-100 text-brand-700 hover:bg-brand-200'
                   }`}
                 >
                   {copied ? 'Copied!' : 'Copy link'}
@@ -126,7 +123,7 @@ export default function Home() {
               )}
               <button
                 onClick={() => (window.location.href = roomUrl(roomLink))}
-                className="w-full flex items-center justify-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold py-2.5 rounded-lg transition-colors"
+                className="w-full flex items-center justify-center gap-1.5 bg-brand-600 hover:bg-brand-700 text-white text-sm font-semibold py-2.5 rounded-lg transition-colors"
               >
                 Enter Room
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -153,7 +150,7 @@ export default function Home() {
                 onKeyDown={e => e.key === 'Enter' && joinRoom()}
                 placeholder="Paste a room link"
                 className={`flex-1 border rounded-xl px-4 py-3 text-sm outline-hidden transition-all placeholder:text-slate-300 text-gray-800 ${
-                  error ? 'border-red-300 bg-red-50 focus:ring-2 focus:ring-red-200' : 'border-slate-200 focus:border-blue-400 focus:ring-2 focus:ring-blue-100'
+                  error ? 'border-red-300 bg-red-50 focus:ring-2 focus:ring-red-200' : 'border-slate-200 focus:border-brand-400 focus:ring-2 focus:ring-brand-100'
                 }`}
               />
               <button
@@ -168,18 +165,27 @@ export default function Home() {
 
         </div>
 
+        <RecordingsList />
+
         {/* Private certificate: each device installs it once (see DeviceSetup) */}
         {canInstallCert && (
           <div className="mt-5 space-y-3">
             <p className="text-center text-xs text-slate-400 leading-relaxed px-4">
               Seeing a security warning, or can't join from Safari or an iPhone?{' '}
-              <button onClick={() => setShowSetup((v) => !v)} className="font-semibold text-blue-600 hover:underline">
+              <button onClick={() => setShowSetup((v) => !v)} className="font-semibold text-brand-600 hover:underline">
                 {showSetup ? 'Hide' : 'Set up this device'}
               </button>
             </p>
             {showSetup && <DeviceSetup />}
           </div>
         )}
+
+        <p className="mt-8 text-center text-xs text-slate-400">
+          For PolicyX staff ·{' '}
+          <a href="https://www.policyx.com" target="_blank" rel="noopener noreferrer" className="hover:text-brand-600">
+            policyx.com
+          </a>
+        </p>
       </div>
     </div>
   )

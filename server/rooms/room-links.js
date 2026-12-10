@@ -45,6 +45,23 @@ export function createRoomLinks({ secret, ttlSeconds }) {
       return sign(`host:${roomId}`);
     },
 
+    /**
+     * A download link for a finished recording, valid until `exp` (unix
+     * seconds). Handed out only to the room's host (see http/app.js).
+     */
+    signRecording(name, exp) {
+      return sign(`rec:${name}.${exp}`);
+    },
+
+    /** Whether `sig` is a valid, unexpired download signature for `name`. */
+    isRecordingSig(name, exp, sig, now = Date.now()) {
+      if (typeof sig !== "string" || !HOST_KEY_RE.test(sig) || !/^\d{1,12}$/.test(String(exp))) return false;
+      if (Number(exp) * 1000 <= now) return false;
+      const expected = Buffer.from(this.signRecording(name, exp), "base64url");
+      const given = Buffer.from(sig, "base64url");
+      return given.length === expected.length && timingSafeEqual(given, expected);
+    },
+
     /** Whether `key` is this room's host key. */
     isHostKey(roomId, key) {
       if (typeof key !== "string" || !HOST_KEY_RE.test(key)) return false;

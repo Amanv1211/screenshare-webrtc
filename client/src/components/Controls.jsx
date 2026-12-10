@@ -1,6 +1,10 @@
-import { CameraIcon, CameraOffIcon, MicIcon, MicOffIcon, PhoneOffIcon, ScreenIcon } from './icons'
+import { CameraIcon, CameraOffIcon, MicIcon, MicOffIcon, PhoneOffIcon, RecordIcon, ScreenIcon } from './icons'
 
-export default function Controls({ micOn, camOn, sharing, shareUnavailable, shareBlockedBy = null, onToggleMic, onToggleCam, onShare, onEnd }) {
+/**
+ * recording: shown to the host only (null hides the button):
+ *   'off' | 'starting' | 'on' | 'saving'.
+ */
+export default function Controls({ micOn, camOn, sharing, shareUnavailable, shareBlockedBy = null, recording = null, onToggleMic, onToggleCam, onShare, onRecord, onEnd }) {
   return (
     <div className="bg-white border-t border-slate-100 px-6 py-4 shadow-[0_-4px_24px_rgba(0,0,0,0.06)]">
       <div className="flex items-center justify-center gap-3">
@@ -27,12 +31,23 @@ export default function Controls({ micOn, camOn, sharing, shareUnavailable, shar
           dimmed={Boolean(shareUnavailable || shareBlockedBy)}
           onLabel={shareUnavailable ?? (shareBlockedBy ? `${shareBlockedBy} is presenting` : 'Share screen')}
           offLabel="Stop sharing"
-          offRing="ring-blue-200"
-          offBg="bg-blue-50"
-          offText="text-blue-600"
+          offRing="ring-brand-200"
+          offBg="bg-brand-50"
+          offText="text-brand-600"
           onClick={onShare}
-          icon={<ScreenIcon className={`w-5 h-5 ${sharing ? 'text-blue-600' : 'text-slate-600'}`} />}
+          icon={<ScreenIcon className={`w-5 h-5 ${sharing ? 'text-brand-600' : 'text-slate-600'}`} />}
         />
+        {recording !== null && (
+          <ControlButton
+            on={recording === 'off'}
+            dimmed={recording === 'starting' || recording === 'saving'}
+            onLabel="Record the call"
+            offLabel={recording === 'saving' ? 'Saving the recording…' : recording === 'starting' ? 'Starting…' : 'Stop recording'}
+            offRing="ring-red-200"
+            onClick={recording === 'starting' || recording === 'saving' ? undefined : onRecord}
+            icon={<RecordIcon recording={recording !== 'off'} className={`w-5 h-5 ${recording === 'off' ? 'text-red-500' : 'text-red-600'}`} />}
+          />
+        )}
         <button
           onClick={onEnd}
           title="End call"

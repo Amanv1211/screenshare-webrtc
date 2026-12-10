@@ -19,11 +19,17 @@ import { PEER_ID_RE } from "../rooms/ids.js";
  *                                      nobody. `streamId` is the MediaStream their screen
  *                                      arrives in, so it isn't mistaken for their camera.
  *   { type: "share_denied", message }  someone else is already presenting
+ *   { type: "recording", startedAt }   the call is being recorded since startedAt (ms), or
+ *                                      null: not any more. `init` carries it too.
+ *   { type: "record_started", id, token }  to the host: upload the recording with these
+ *   { type: "record_denied", message } to the host: can't record (and why)
  *
  * Client → server (handled by the server itself):
  *   { type: "kick", peerId }           host only: remove a participant from the room
  *   { type: "share_start", streamId }  ask to present; one person at a time
  *   { type: "share_stop" }             stop presenting (also implied by leaving)
+ *   { type: "record_start", mimeType } host only: start recording; the browser then
+ *                                      uploads chunks over HTTP (http/app.js)
  *
  * Client → server → one peer (server adds `from`):
  *   { type: "offer" | "answer", to, offer | answer: { type, sdp } }

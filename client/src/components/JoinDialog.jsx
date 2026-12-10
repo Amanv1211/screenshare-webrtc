@@ -10,8 +10,8 @@ export default function JoinDialog({ roomId, joining, onJoin }) {
   return (
     <div className="absolute inset-0 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center z-20 p-6">
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-8 text-center">
-        <div className="w-16 h-16 bg-blue-50 rounded-2xl flex items-center justify-center mx-auto mb-5">
-          <CameraIcon className="w-8 h-8 text-blue-600" />
+        <div className="w-16 h-16 bg-brand-50 rounded-2xl flex items-center justify-center mx-auto mb-5">
+          <CameraIcon className="w-8 h-8 text-brand-600" />
         </div>
         <h2 className="text-xl font-bold text-gray-900 mb-1">Ready to join?</h2>
         <p className="text-slate-400 text-sm mb-2">
@@ -29,7 +29,7 @@ export default function JoinDialog({ roomId, joining, onJoin }) {
         <button
           onClick={onJoin}
           disabled={joining}
-          className="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3.5 rounded-xl transition-colors disabled:opacity-60"
+          className="w-full flex items-center justify-center gap-2 bg-brand-600 hover:bg-brand-700 text-white font-semibold py-3.5 rounded-xl transition-colors disabled:opacity-60"
         >
           {joining ? <Spinner /> : <PlayIcon />}
           {joining ? 'Joining…' : 'Join Call'}
@@ -40,7 +40,7 @@ export default function JoinDialog({ roomId, joining, onJoin }) {
         {canInstallCert && (
           <p className="mt-2 text-xs text-slate-400 leading-relaxed">
             Security warning, or stuck joining on Safari/iPhone?{' '}
-            <a href={appPath() + '#setup'} className="font-semibold text-blue-600 hover:underline">Set up this device</a>
+            <a href={appPath() + '#setup'} className="font-semibold text-brand-600 hover:underline">Set up this device</a>
           </p>
         )}
       </div>

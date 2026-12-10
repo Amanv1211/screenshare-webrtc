@@ -16,18 +16,29 @@ const HEARTBEAT_MS = 150;
 let app;
 let base;
 let origin;
+const RECORDING_IDLE_MS = 500;
+const recordingsDir = fs.mkdtempSync(path.join(os.tmpdir(), "screenshare-rec-"));
 
 before(async () => {
-  // Plain HTTP on a random port, regardless of any local certs; fast heartbeat.
+  // Plain HTTP on a random port, regardless of any local certs; fast heartbeat;
+  // recordings in a temp dir, saved quickly when uploads stop.
   const defaults = loadConfig({ PORT: "0", HOST: "127.0.0.1" });
-  const config = { ...defaults, tls: null, limits: { ...defaults.limits, wsHeartbeatMs: HEARTBEAT_MS } };
+  const config = {
+    ...defaults,
+    tls: null,
+    limits: { ...defaults.limits, wsHeartbeatMs: HEARTBEAT_MS },
+    recordings: { ...defaults.recordings, dir: recordingsDir, idleMs: RECORDING_IDLE_MS },
+  };
   app = createServer(config, { log: silent });
   const { port } = await app.listen();
   base = `127.0.0.1:${port}`;
   origin = `http://${base}`;
 });
 
-after(() => app.close());
+after(async () => {
+  await app.close();
+  fs.rmSync(recordingsDir, { recursive: true, force: true });
+});
 
 // One signed link per test room name.
 const links = new Map();
@@ -116,7 +127,7 @@ test("WS: only links this server signed, and only until they expire", async () =
 test("WS: join/leave flow and sanitized relay", async () => {
   const a = await connect(link("room-relay"));
   const initA = await a.next();
-  assert.deepEqual(initA, { type: "init", peerId: initA.peerId, peers: [], link: initA.link, hosts: [], screen: null });
+  assert.deepEqual(initA, { type: "init", peerId: initA.peerId, peers: [], link: initA.link, hosts: [], screen: null, recording: null });
   const renewed = app.roomLinks.verify(initA.link);
   assert.ok(renewed.ok && renewed.roomId === app.roomLinks.verify(link("room-relay")).roomId, "init carries a fresh link to the same room");
 
@@ -268,6 +279,105 @@ test("screen: one presenter at a time; leaving or stopping frees it", async () =
   a.ws.close();
   c.ws.close();
   await Promise.all([a.closed, c.closed]);
+});
+
+test("recording: the host records, chunks arrive in order, the file is named by room and time", async () => {
+  const res = await (await fetch(`${origin}/api/new-room`)).json();
+  const roomId = app.roomLinks.verify(res.room).roomId;
+  const host = await connect(`${res.room}&host_key=${res.hostKey}`);
+  assert.equal((await host.next()).recording, null, "not recording yet");
+  const guest = await connect(res.room);
+  assert.equal((await guest.next()).type, "init");
+  await host.next(); // peer_joined
+
+  // Only the host may record, and only in a video format.
+  guest.ws.send(JSON.stringify({ type: "record_start", mimeType: "video/webm" }));
+  assert.deepEqual(await guest.next(), { type: "record_denied", message: "Only the host can record this call." });
+  host.ws.send(JSON.stringify({ type: "record_start", mimeType: "text/html" }));
+  assert.equal((await host.next()).type, "record_denied");
+
+  const before = Date.now();
+  host.ws.send(JSON.stringify({ type: "record_start", mimeType: "video/webm;codecs=vp8,opus" }));
+  const msgs = [await host.next(), await host.next()];
+  const started = msgs.find((m) => m.type === "record_started");
+  assert.match(started.id, /^[A-Za-z0-9_-]{22}$/);
+  // Everyone (host included) is told the call is being recorded.
+  const told = msgs.find((m) => m.type === "recording");
+  assert.ok(told.startedAt >= before && told.startedAt <= Date.now());
+  assert.deepEqual(await guest.next(), told);
+  // One recording per room.
+  host.ws.send(JSON.stringify({ type: "record_start", mimeType: "video/webm" }));
+  assert.deepEqual(await host.next(), { type: "record_denied", message: "This call is already being recorded." });
+  // Someone joining now hears it straight away.
+  const late = await connect(res.room);
+  assert.equal((await late.next()).recording, told.startedAt);
+  await host.next(); await guest.next(); // peer_joined
+
+  const chunk = (seq, body, token = started.token) =>
+    fetch(`${origin}/api/recordings/${started.id}/chunk?seq=${seq}`, {
+      method: "POST", headers: { authorization: `Bearer ${token}` }, body,
+    });
+  assert.equal((await chunk(0, "A", "x".repeat(43))).status, 403, "wrong upload token");
+  assert.equal((await chunk(1, "B")).status, 409, "out of order");
+  assert.equal((await chunk(0, "AAA")).status, 200);
+  assert.equal((await chunk(0, "AAA")).status, 200, "a retried chunk is accepted…");
+  assert.equal((await chunk(1, "BBB")).status, 200);
+
+  // The guest can't finish it, the host can.
+  const finish = (token) =>
+    fetch(`${origin}/api/recordings/${started.id}/finish`, { method: "POST", headers: { authorization: `Bearer ${token}` } });
+  assert.equal((await finish("y".repeat(43))).status, 403);
+  assert.equal((await finish(started.token)).status, 200);
+  for (const p of [host, guest, late]) assert.deepEqual(await p.next(), { type: "recording", startedAt: null });
+  assert.equal((await chunk(2, "C")).status, 404, "no uploads after it ended");
+
+  // Saved as <roomId>_<date>_<time>.<ext>: …and stored once.
+  let files = [];
+  for (let i = 0; i < 50 && !files.some((f) => !f.includes(".part.")); i++) {
+    files = fs.readdirSync(recordingsDir).filter((f) => f.startsWith(roomId));
+    await sleep(50);
+  }
+  assert.equal(files.length, 1, files.join(", "));
+  assert.match(files[0], new RegExp(`^${roomId}_\\d{4}-\\d{2}-\\d{2}_\\d{2}-\\d{2}-\\d{2}\\.(webm|mp4)$`));
+  if (files[0].endsWith(".webm")) assert.equal(fs.readFileSync(path.join(recordingsDir, files[0]), "utf8"), "AAABBB");
+
+  // The list: only with the room's host key; each file with a download link.
+  const list = async (hostKey) =>
+    (await (await fetch(`${origin}/api/recordings/list`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ rooms: [{ roomId, hostKey }] }),
+    })).json()).recordings;
+  assert.deepEqual(await list("z".repeat(43)), [], "not without the host key");
+  const [item] = await list(res.hostKey);
+  assert.equal(item.name, files[0]);
+  assert.equal(item.status, "ready");
+  assert.match(item.recordedAt, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+  const download = await fetch(`${origin}/${item.url}`);
+  assert.equal(download.status, 200);
+  assert.equal((await download.arrayBuffer()).byteLength, item.size);
+  assert.equal((await fetch(`${origin}/${item.url.replace(/sig=.{5}/, "sig=AAAAA")}`)).status, 403, "tampered link");
+  assert.equal((await fetch(`${origin}/recordings/..%2f..%2fetc%2fpasswd?exp=9999999999&sig=${"a".repeat(43)}`)).status, 403);
+
+  for (const p of [host, guest, late]) p.ws.close();
+  await Promise.all([host.closed, guest.closed, late.closed]);
+});
+
+test("recording: when uploads stop (tab closed, laptop asleep), what arrived is saved", async () => {
+  const res = await (await fetch(`${origin}/api/new-room`)).json();
+  const roomId = app.roomLinks.verify(res.room).roomId;
+  const host = await connect(`${res.room}&host_key=${res.hostKey}`);
+  await host.next(); // init
+  host.ws.send(JSON.stringify({ type: "record_start", mimeType: "video/mp4" }));
+  const msgs = [await host.next(), await host.next()];
+  const started = msgs.find((m) => m.type === "record_started");
+  await fetch(`${origin}/api/recordings/${started.id}/chunk?seq=0`, {
+    method: "POST", headers: { authorization: `Bearer ${started.token}` }, body: "partial",
+  });
+  host.ws.terminate(); // gone without a word
+  await sleep(RECORDING_IDLE_MS + 400);
+  const files = fs.readdirSync(recordingsDir).filter((f) => f.startsWith(roomId));
+  assert.equal(files.length, 1, files.join(", "));
+  assert.ok(!files[0].includes(".part."), "finished, not left half-written");
+  assert.equal(app.recordings.activeFor(roomId), null);
 });
 
 test("WS: heartbeat drops a client that stops answering pings", async () => {
