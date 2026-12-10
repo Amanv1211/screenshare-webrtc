@@ -12,7 +12,8 @@ const RELAY_TYPES = new Set(['offer', 'answer', 'candidate'])
 const STREAM_ID_RE = /^[A-Za-z0-9{}-]{1,64}$/
 
 /** Since when the call is being recorded (ms), or null. */
-const parseRecording = (v) => (Number.isSafeInteger(v) && v > 0 ? v : null)
+// How long the call has been recorded (ms), or null: not recorded.
+const parseRecording = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : null)
 const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/
 const RECORDING_ID_RE = /^[A-Za-z0-9_-]{22}$/
 
@@ -35,7 +36,7 @@ export function parseMessage(raw) {
     if (msg.from !== undefined) return null
     if (msg.type === 'error' || msg.type === 'kicked' || msg.type === 'share_denied' || msg.type === 'record_denied')
       return typeof msg.message === 'string' ? msg : null
-    if (msg.type === 'recording') return { type: 'recording', startedAt: parseRecording(msg.startedAt) }
+    if (msg.type === 'recording') return { type: 'recording', elapsedMs: parseRecording(msg.elapsedMs) }
     if (msg.type === 'record_started')
       return RECORDING_ID_RE.test(msg.id ?? '') && TOKEN_RE.test(msg.token ?? '') ? { type: msg.type, id: msg.id, token: msg.token } : null
     if (msg.type === 'screen') return { type: 'screen', screen: parseScreen(msg) }

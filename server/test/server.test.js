@@ -303,14 +303,15 @@ test("recording: the host records, chunks arrive in order, the file is named by 
   assert.match(started.id, /^[A-Za-z0-9_-]{22}$/);
   // Everyone (host included) is told the call is being recorded.
   const told = msgs.find((m) => m.type === "recording");
-  assert.ok(told.startedAt >= before && told.startedAt <= Date.now());
+  assert.ok(told.elapsedMs >= 0 && told.elapsedMs <= Date.now() - before, `elapsed ${told.elapsedMs}`);
   assert.deepEqual(await guest.next(), told);
   // One recording per room.
   host.ws.send(JSON.stringify({ type: "record_start", mimeType: "video/webm" }));
   assert.deepEqual(await host.next(), { type: "record_denied", message: "This call is already being recorded." });
   // Someone joining now hears it straight away.
   const late = await connect(res.room);
-  assert.equal((await late.next()).recording, told.startedAt);
+  const lateElapsed = (await late.next()).recording;
+  assert.ok(lateElapsed >= told.elapsedMs && lateElapsed <= Date.now() - before, `late elapsed ${lateElapsed}`);
   await host.next(); await guest.next(); // peer_joined
 
   const chunk = (seq, body, token = started.token) =>
@@ -328,7 +329,7 @@ test("recording: the host records, chunks arrive in order, the file is named by 
     fetch(`${origin}/api/recordings/${started.id}/finish`, { method: "POST", headers: { authorization: `Bearer ${token}` } });
   assert.equal((await finish("y".repeat(43))).status, 403);
   assert.equal((await finish(started.token)).status, 200);
-  for (const p of [host, guest, late]) assert.deepEqual(await p.next(), { type: "recording", startedAt: null });
+  for (const p of [host, guest, late]) assert.deepEqual(await p.next(), { type: "recording", elapsedMs: null });
   assert.equal((await chunk(2, "C")).status, 404, "no uploads after it ended");
 
   // Saved as <roomId>_<date>_<time>.<ext>: …and stored once.

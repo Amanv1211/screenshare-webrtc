@@ -68,9 +68,14 @@ export function attachSignaling(server, { config, rooms, hub, roomLinks, recordi
     return state;
   };
 
-  // Everyone in a room sees when it's being recorded (and since when).
+  // Everyone in a room sees when it's being recorded, and for how long. Sent
+  // as time elapsed, not a start time: browsers' clocks needn't match ours.
+  const recordingElapsed = (roomId) => {
+    const active = recordings.activeFor(roomId);
+    return active ? Math.max(0, Date.now() - active.startedAt) : null;
+  };
   const announceRecording = (roomId) => {
-    const message = { type: "recording", startedAt: recordings.activeFor(roomId)?.startedAt ?? null };
+    const message = { type: "recording", elapsedMs: recordingElapsed(roomId) };
     for (const id of roomState.get(roomId)?.peers ?? []) hub.send(roomId, id, message);
   };
   recordings.on("change", announceRecording);
@@ -197,7 +202,7 @@ export function attachSignaling(server, { config, rooms, hub, roomLinks, recordi
     ws.send(
       JSON.stringify({
         type: "init", peerId, peers: membership.peers, link: freshLink(), hosts: [...state.hosts], screen: state.screen,
-        recording: recordings.activeFor(roomId)?.startedAt ?? null,
+        recording: recordingElapsed(roomId),
       }),
     );
     const renewal = setInterval(() => {

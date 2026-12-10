@@ -19,8 +19,9 @@ import { PEER_ID_RE } from "../rooms/ids.js";
  *                                      nobody. `streamId` is the MediaStream their screen
  *                                      arrives in, so it isn't mistaken for their camera.
  *   { type: "share_denied", message }  someone else is already presenting
- *   { type: "recording", startedAt }   the call is being recorded since startedAt (ms), or
- *                                      null: not any more. `init` carries it too.
+ *   { type: "recording", elapsedMs }   the call has been recorded for elapsedMs (ms), or
+ *                                      null: not any more. `init.recording` carries it too.
+ *                                      (Elapsed, not a start time: clocks may differ.)
  *   { type: "record_started", id, token }  to the host: upload the recording with these
  *   { type: "record_denied", message } to the host: can't record (and why)
  *

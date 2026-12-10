@@ -39,7 +39,7 @@ export function useCall(roomLink, { notify }) {
   // peerId → the stream id their screen comes in (kept after they stop, so
   // that stream is never taken for their camera).
   const [screenIds, setScreenIds] = useState({})
-  // When the call's recording started (ms, server clock), or null. Everyone sees it.
+  // When the call's recording started (ms, by this device's clock), or null. Everyone sees it.
   const [recordingSince, setRecordingSince] = useState(null)
   // Ours (host): 'off' → 'starting' (asked the server) → 'on' → 'saving' → 'off'.
   const [recordingState, setRecordingState] = useState('off')
@@ -151,7 +151,7 @@ export function useCall(roomLink, { notify }) {
               setHostIds(msg.hosts)
               updatePresenter(msg.screen)
               // A reconnect doesn't interrupt our recording: chunks go over HTTP.
-              setRecordingSince(msg.recording)
+              setRecordingSince(msg.recording === null ? null : Date.now() - msg.recording)
               // We were presenting and the connection dropped: the server
               // forgot (new peer id), so ask again. Denied → we stop.
               if (screenRef.current) signaling.send({ type: 'share_start', streamId: mesh.screenStreamId })
@@ -173,8 +173,8 @@ export function useCall(roomLink, { notify }) {
               notifyRef.current(msg.message)
               break
             case 'recording':
-              setRecordingSince(msg.startedAt)
-              if (msg.startedAt !== null && !recorderRef.current) notifyRef.current('This call is being recorded')
+              setRecordingSince(msg.elapsedMs === null ? null : Date.now() - msg.elapsedMs)
+              if (msg.elapsedMs !== null && !recorderRef.current) notifyRef.current('This call is being recorded')
               break
             case 'record_started': {
               // The server said yes: start recording, sending chunks as they come.
