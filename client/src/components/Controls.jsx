@@ -1,6 +1,6 @@
 import { CameraIcon, CameraOffIcon, MicIcon, MicOffIcon, PhoneOffIcon, ScreenIcon } from './icons'
 
-export default function Controls({ micOn, camOn, sharing, shareUnavailable, onToggleMic, onToggleCam, onShare, onEnd }) {
+export default function Controls({ micOn, camOn, sharing, shareUnavailable, shareBlockedBy = null, onToggleMic, onToggleCam, onShare, onEnd }) {
   return (
     <div className="bg-white border-t border-slate-100 px-6 py-4 shadow-[0_-4px_24px_rgba(0,0,0,0.06)]">
       <div className="flex items-center justify-center gap-3">
@@ -22,9 +22,10 @@ export default function Controls({ micOn, camOn, sharing, shareUnavailable, onTo
         />
         <ControlButton
           on={!sharing}
-          // Phones / http:// pages can't share a screen: dimmed, and tapping explains why.
-          dimmed={Boolean(shareUnavailable)}
-          onLabel={shareUnavailable ?? 'Share screen'}
+          // Phones / http:// pages can't share a screen, and only one person
+          // presents at a time: dimmed, and tapping explains why.
+          dimmed={Boolean(shareUnavailable || shareBlockedBy)}
+          onLabel={shareUnavailable ?? (shareBlockedBy ? `${shareBlockedBy} is presenting` : 'Share screen')}
           offLabel="Stop sharing"
           offRing="ring-blue-200"
           offBg="bg-blue-50"

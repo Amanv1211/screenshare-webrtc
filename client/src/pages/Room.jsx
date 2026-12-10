@@ -29,8 +29,15 @@ export default function Room() {
       <RoomHeader roomId={shortId} participantCount={participantCount} isHost={joined && call.isHost} />
 
       <main className="flex-1 p-4 overflow-hidden relative">
-        <VideoGrid participants={call.participants} onRemove={call.isHost ? call.kick : undefined} />
-        {joined && <LocalPreview stream={call.previewStream} showCamOff={!call.camOn && !call.sharing} />}
+        <VideoGrid
+          participants={call.participants}
+          onRemove={call.isHost ? call.kick : undefined}
+          presenter={call.presenter}
+          self={joined ? { stream: call.localStream, camOn: call.camOn } : null}
+          onStopShare={call.toggleShare}
+        />
+        {/* While someone presents, our camera is in the strip instead. */}
+        {joined && !call.presenter && <LocalPreview stream={call.localStream} showCamOff={!call.camOn} />}
       </main>
 
       {joined && (
@@ -39,6 +46,7 @@ export default function Room() {
           camOn={call.camOn}
           sharing={call.sharing}
           shareUnavailable={call.shareUnavailable}
+          shareBlockedBy={call.shareBlockedBy}
           onToggleMic={call.toggleMic}
           onToggleCam={call.toggleCam}
           onShare={call.toggleShare}

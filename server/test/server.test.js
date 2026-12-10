@@ -116,7 +116,7 @@ test("WS: only links this server signed, and only until they expire", async () =
 test("WS: join/leave flow and sanitized relay", async () => {
   const a = await connect(link("room-relay"));
   const initA = await a.next();
-  assert.deepEqual(initA, { type: "init", peerId: initA.peerId, peers: [], link: initA.link, hosts: [] });
+  assert.deepEqual(initA, { type: "init", peerId: initA.peerId, peers: [], link: initA.link, hosts: [], screen: null });
   const renewed = app.roomLinks.verify(initA.link);
   assert.ok(renewed.ok && renewed.roomId === app.roomLinks.verify(link("room-relay")).roomId, "init carries a fresh link to the same room");
 
@@ -206,6 +206,68 @@ test("host: only the room's creator can remove people, and a removed browser sta
   hostBack.ws.close();
   forger.ws.close();
   await Promise.all([hostBack.closed, forger.closed]);
+});
+
+test("screen: one presenter at a time; leaving or stopping frees it", async () => {
+  const room = link("room-screen");
+  const a = await connect(room);
+  const aId = (await a.next()).peerId;
+  const b = await connect(room);
+  const bId = (await b.next()).peerId;
+  await a.next(); // peer_joined b
+  const streamA = "{0b9e4c3a-6f1d-4e57-9a2b-3c4d5e6f7a8b}"; // Firefox-style id
+  const streamB = "5f2a7c1e-8d3b-4f6a-9e0c-1b2d3e4f5a6b";
+
+  // Malformed stream ids and stopping without presenting do nothing.
+  a.ws.send(JSON.stringify({ type: "share_start", streamId: "<script>" }));
+  a.ws.send(JSON.stringify({ type: "share_start" }));
+  b.ws.send(JSON.stringify({ type: "share_stop" }));
+  await sleep(100);
+  assert.equal(a.inbox.length + b.inbox.length, 0, "nothing happened");
+
+  // A presents: everyone (A included, as its go-ahead) learns who and which stream.
+  a.ws.send(JSON.stringify({ type: "share_start", streamId: streamA }));
+  const presentingA = { type: "screen", peerId: aId, streamId: streamA };
+  assert.deepEqual(await a.next(), presentingA);
+  assert.deepEqual(await b.next(), presentingA);
+
+  // B can't take over while A presents, and nobody else hears about it.
+  b.ws.send(JSON.stringify({ type: "share_start", streamId: streamB }));
+  assert.deepEqual(await b.next(), {
+    type: "share_denied",
+    message: `${aId} is presenting. You can share your screen when they stop.`,
+  });
+  // B can't stop A's presentation either.
+  b.ws.send(JSON.stringify({ type: "share_stop" }));
+  await sleep(100);
+  assert.equal(a.inbox.length + b.inbox.length, 0);
+
+  // Someone joining now is told who presents.
+  const c = await connect(room);
+  const cInit = await c.next();
+  assert.deepEqual(cInit.screen, { peerId: aId, streamId: streamA });
+  await a.next(); await b.next(); // peer_joined c
+
+  // A stops: everyone is told nobody presents; then B may.
+  a.ws.send(JSON.stringify({ type: "share_stop" }));
+  for (const p of [a, b, c]) assert.deepEqual(await p.next(), { type: "screen", peerId: null });
+  b.ws.send(JSON.stringify({ type: "share_start", streamId: streamB }));
+  for (const p of [a, b, c]) assert.deepEqual(await p.next(), { type: "screen", peerId: bId, streamId: streamB });
+
+  // B leaves while presenting: the others hear it left and that nobody presents.
+  b.ws.close();
+  await b.closed;
+  for (const p of [a, c]) {
+    assert.deepEqual(await p.next(), { type: "peer_left", peerId: bId });
+    assert.deepEqual(await p.next(), { type: "screen", peerId: null });
+  }
+  // ...so the next person can present.
+  c.ws.send(JSON.stringify({ type: "share_start", streamId: streamB }));
+  assert.equal((await a.next()).peerId, cInit.peerId);
+
+  a.ws.close();
+  c.ws.close();
+  await Promise.all([a.closed, c.closed]);
 });
 
 test("WS: heartbeat drops a client that stops answering pings", async () => {

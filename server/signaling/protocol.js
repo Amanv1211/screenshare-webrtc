@@ -4,17 +4,26 @@ import { PEER_ID_RE } from "../rooms/ids.js";
  * Wire protocol.
  *
  * Server → client (never carry `from`):
- *   { type: "init", peerId, peers, link, hosts }  you joined; `peers` are already in the
- *                                      room; `hosts` are the peer ids that may remove people
+ *   { type: "init", peerId, peers, link, hosts, screen }  you joined; `peers` are already
+ *                                      in the room; `hosts` are the peer ids that may remove
+ *                                      people; `screen` is who is presenting ({ peerId, streamId })
+ *                                      or null
  *   { type: "link", link }             a renewed signed link for this room (sent
  *                                      periodically, so long meetings outlast it)
  *   { type: "peer_joined", peerId, host }
  *   { type: "peer_left", peerId }
  *   { type: "error", message }
  *   { type: "kicked", message }        the host removed you; the socket closes (1008)
+ *   { type: "screen", peerId, streamId? }  who presents now (to everyone, the presenter
+ *                                      included, which is their go-ahead); peerId null:
+ *                                      nobody. `streamId` is the MediaStream their screen
+ *                                      arrives in, so it isn't mistaken for their camera.
+ *   { type: "share_denied", message }  someone else is already presenting
  *
- * Client → server (host only, handled by the server itself):
- *   { type: "kick", peerId }           remove a participant from the room
+ * Client → server (handled by the server itself):
+ *   { type: "kick", peerId }           host only: remove a participant from the room
+ *   { type: "share_start", streamId }  ask to present; one person at a time
+ *   { type: "share_stop" }             stop presenting (also implied by leaving)
  *
  * Client → server → one peer (server adds `from`):
  *   { type: "offer" | "answer", to, offer | answer: { type, sdp } }

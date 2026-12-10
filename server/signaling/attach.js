@@ -10,6 +10,9 @@ import { sanitizeSignal } from "./protocol.js";
 // "remove" can keep that browser out of the room.
 const CLIENT_ID_RE = /^[A-Za-z0-9_-]{22}$/;
 const REMOVED_MESSAGE = "The host removed you from this call.";
+// The id of the MediaStream a presenter sends its screen in (WebRTC carries
+// it to the others as the stream's msid). Browsers use UUIDs, Firefox in braces.
+const STREAM_ID_RE = /^[A-Za-z0-9{}-]{1,64}$/;
 
 function rejectUpgrade(socket, status) {
   socket.end(
@@ -51,14 +54,16 @@ function isAllowedOrigin(req, config) {
 export function attachSignaling(server, { config, rooms, hub, roomLinks, log = console }) {
   const { limits } = config;
   const wss = new WebSocketServer({ noServer: true, maxPayload: limits.wsMaxPayloadBytes });
-  // Per room, in this process: who may remove people, which browser each
-  // peer is, and browsers removed from the room. Dropped when the room empties.
+  // Per room, in this process: who is connected, who may remove people, which browser each
+  // peer is, browsers removed from the room, and who is presenting their
+  // screen (one person at a time). Dropped when the room empties.
   // (A multi-instance deployment would keep this next to the room store.)
-  /** @type {Map<string, { hosts: Set<string>, clients: Map<string, string>, removed: Set<string> }>} */
+  /** @type {Map<string, { peers: Set<string>, hosts: Set<string>, clients: Map<string, string>, removed: Set<string>,
+   *                        screen: { peerId: string, streamId: string } | null }>} */
   const roomState = new Map();
   const stateOf = (roomId) => {
     let state = roomState.get(roomId);
-    if (!state) roomState.set(roomId, (state = { hosts: new Set(), clients: new Map(), removed: new Set() }));
+    if (!state) roomState.set(roomId, (state = { peers: new Set(), hosts: new Set(), clients: new Map(), removed: new Set(), screen: null }));
     return state;
   };
 
@@ -147,11 +152,18 @@ export function attachSignaling(server, { config, rooms, hub, roomLinks, log = c
       left = true;
       hub.unregister(roomId, peerId);
       const state = roomState.get(roomId);
+      state?.peers.delete(peerId);
       state?.hosts.delete(peerId);
       state?.clients.delete(peerId);
+      // Leaving ends their presentation, so someone else can present.
+      const wasPresenting = state?.screen?.peerId === peerId;
+      if (wasPresenting) state.screen = null;
       const remaining = await rooms.leave(roomId, peerId);
       if (remaining.length === 0) roomState.delete(roomId);
-      for (const id of remaining) hub.send(roomId, id, { type: "peer_left", peerId });
+      for (const id of remaining) {
+        hub.send(roomId, id, { type: "peer_left", peerId });
+        if (wasPresenting) hub.send(roomId, id, { type: "screen", peerId: null });
+      }
       log.info(`[${roomId.slice(0, 6)}] peer ${peerId} left`);
     };
     ws.on("close", () => leave().catch((err) => log.error("signaling: leave failed", err)));
@@ -168,13 +180,16 @@ export function attachSignaling(server, { config, rooms, hub, roomLinks, log = c
 
     hub.register(roomId, peerId, ws);
     const state = stateOf(roomId);
+    state.peers.add(peerId);
     if (isHost) state.hosts.add(peerId);
     if (clientId) state.clients.set(peerId, clientId);
     // A fresh link for this room, renewed while they stay: reconnects and
     // reloads during a long meeting never hit the original link's expiry.
     const freshLink = () => roomLinks.renew(roomId).token;
     ws.send(
-      JSON.stringify({ type: "init", peerId, peers: membership.peers, link: freshLink(), hosts: [...state.hosts] }),
+      JSON.stringify({
+        type: "init", peerId, peers: membership.peers, link: freshLink(), hosts: [...state.hosts], screen: state.screen,
+      }),
     );
     const renewal = setInterval(() => {
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "link", link: freshLink() }));
@@ -201,6 +216,36 @@ export function attachSignaling(server, { config, rooms, hub, roomLinks, log = c
       }
     };
 
+    /** Tell everyone in the room (us included) who is presenting now. */
+    const announceScreen = (state) => {
+      const message = { type: "screen", peerId: state.screen?.peerId ?? null };
+      if (state.screen) message.streamId = state.screen.streamId;
+      for (const id of state.peers) hub.send(roomId, id, message);
+    };
+
+    /** One presenter at a time: the first to ask gets it, until they stop or leave. */
+    const startShare = (streamId) => {
+      if (typeof streamId !== "string" || !STREAM_ID_RE.test(streamId)) return;
+      const state = roomState.get(roomId);
+      if (!state) return;
+      if (state.screen && state.screen.peerId !== peerId) {
+        hub.send(roomId, peerId, {
+          type: "share_denied",
+          message: `${state.screen.peerId} is presenting. You can share your screen when they stop.`,
+        });
+        return;
+      }
+      state.screen = { peerId, streamId };
+      announceScreen(state);
+    };
+
+    const stopShare = () => {
+      const state = roomState.get(roomId);
+      if (state?.screen?.peerId !== peerId) return;
+      state.screen = null;
+      announceScreen(state);
+    };
+
     let windowStart = Date.now();
     let count = 0;
     ws.on("message", (raw, isBinary) => {
@@ -222,6 +267,8 @@ export function attachSignaling(server, { config, rooms, hub, roomLinks, log = c
         return;
       }
       if (data?.type === "kick") return kick(data.peerId);
+      if (data?.type === "share_start") return startShare(data.streamId);
+      if (data?.type === "share_stop") return stopShare();
       const signal = sanitizeSignal(data);
       if (signal) hub.send(roomId, signal.to, { ...signal.message, from: peerId });
     });

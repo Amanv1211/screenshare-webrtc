@@ -2,9 +2,17 @@ import { isPeerId, parseRoomLink } from './ids'
 import { appPath } from './paths'
 
 // Messages the server itself sends; these never carry `from`.
-const SERVER_TYPES = new Set(['init', 'peer_joined', 'peer_left', 'link', 'error', 'kicked'])
+const SERVER_TYPES = new Set(['init', 'peer_joined', 'peer_left', 'link', 'error', 'kicked', 'screen', 'share_denied'])
 // Messages relayed from another peer; the server always stamps `from`.
 const RELAY_TYPES = new Set(['offer', 'answer', 'candidate'])
+// The MediaStream id a presenter's screen arrives in (see server/signaling/attach.js).
+const STREAM_ID_RE = /^[A-Za-z0-9{}-]{1,64}$/
+
+/** Who is presenting: { peerId, streamId }, or null for nobody (or anything malformed). */
+function parseScreen(screen) {
+  if (!screen || !isPeerId(screen.peerId) || typeof screen.streamId !== 'string') return null
+  return STREAM_ID_RE.test(screen.streamId) ? { peerId: screen.peerId, streamId: screen.streamId } : null
+}
 
 /**
  * Parse and validate one incoming signaling message.
@@ -17,7 +25,9 @@ export function parseMessage(raw) {
 
   if (SERVER_TYPES.has(msg.type)) {
     if (msg.from !== undefined) return null
-    if (msg.type === 'error' || msg.type === 'kicked') return typeof msg.message === 'string' ? msg : null
+    if (msg.type === 'error' || msg.type === 'kicked' || msg.type === 'share_denied')
+      return typeof msg.message === 'string' ? msg : null
+    if (msg.type === 'screen') return { type: 'screen', screen: parseScreen(msg) }
     // A renewed link for the room we're in (see server/signaling/attach.js).
     if (msg.type === 'link') return parseRoomLink(msg.link) ? msg : null
     if (!isPeerId(msg.peerId)) return null
@@ -25,7 +35,8 @@ export function parseMessage(raw) {
       const peers = Array.isArray(msg.peers) ? msg.peers.filter(isPeerId) : []
       const hosts = Array.isArray(msg.hosts) ? msg.hosts.filter(isPeerId) : []
       const { link, ...rest } = msg
-      return parseRoomLink(link) ? { ...rest, peers, hosts, link } : { ...rest, peers, hosts }
+      const screen = parseScreen(msg.screen)
+      return parseRoomLink(link) ? { ...rest, peers, hosts, screen, link } : { ...rest, peers, hosts, screen }
     }
     if (msg.type === 'peer_joined') return { ...msg, host: msg.host === true }
     return msg

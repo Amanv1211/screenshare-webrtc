@@ -18,6 +18,10 @@
  * steps in if that doesn't help, again so both don't offer at once. A peer is
  * only dropped after several restarts fail. A peer that really left is
  * removed by the server's `peer_left`.
+ *
+ * A shared screen is a second video, beside the camera, so people keep
+ * seeing the presenter's face. It travels in its own MediaStream
+ * (`screenStreamId`), which is how the others tell it from the camera.
  */
 const CONNECT_TIMEOUT_MS = 10_000
 const DISCONNECT_GRACE_MS = 4000
@@ -34,6 +38,8 @@ export class PeerMesh {
   #onConnectionState
   #localStream = null // camera/mic
   #screenTrack = null
+  // Only labels the screen track for the other side (its msid); never played.
+  #screenStream = new MediaStream()
 
   /**
    * @param {{ iceServers, send, onRemoteStream, onPeerClosed,
@@ -54,7 +60,12 @@ export class PeerMesh {
     this.#syncAll()
   }
 
-  /** Send `track` instead of the camera; pass null to go back to the camera. */
+  /** Id of the stream our screen arrives in at the other end (announce it when presenting). */
+  get screenStreamId() {
+    return this.#screenStream.id
+  }
+
+  /** Send `track` as our shared screen, beside the camera; null stops sending it. */
   setScreenTrack(track) {
     this.#screenTrack = track
     this.#syncAll()
@@ -67,12 +78,14 @@ export class PeerMesh {
   /** Make each peer's outgoing audio/video match the current local media. */
   #syncSenders(peer) {
     const audio = this.#localStream?.getAudioTracks()[0] ?? null
-    const video = this.#screenTrack ?? this.#localStream?.getVideoTracks()[0] ?? null
-    // Group the screen under the local stream when there is one, so the
-    // remote side keeps audio and video together in a single MediaStream.
+    const video = this.#localStream?.getVideoTracks()[0] ?? null
+    // Camera and mic in one stream, so the other side plays them together.
     const streams = this.#localStream ? [this.#localStream] : []
     peer.audioSender = this.#setTrack(peer.pc, peer.audioSender, audio, streams)
     peer.videoSender = this.#setTrack(peer.pc, peer.videoSender, video, streams)
+    // The screen keeps its sender once added: stopping and sharing again
+    // just swaps the track, with no renegotiation.
+    peer.screenSender = this.#setTrack(peer.pc, peer.screenSender, this.#screenTrack, [this.#screenStream])
   }
 
   #setTrack(pc, sender, track, streams) {
@@ -93,7 +106,7 @@ export class PeerMesh {
     if (this.#peers.has(peerId)) return
     const pc = new RTCPeerConnection({ iceServers: this.#iceServers })
     const peer = {
-      pc, polite, audioSender: null, videoSender: null,
+      pc, polite, audioSender: null, videoSender: null, screenSender: null,
       // Whether our tracks are attached yet; the polite side waits for the
       // first offer (see #applySignal).
       sending: false,
@@ -157,9 +170,10 @@ export class PeerMesh {
   }
 
   /**
-   * Attach our tracks. The offering side also asks to receive audio and
-   * video even when it has nothing to send (no camera/mic), so its offer
-   * always carries both and the other side can attach its tracks to the answer.
+   * Attach our tracks. The offering side also asks to receive audio, video
+   * and a second video (a screen) even when it has nothing to send, so its
+   * offer always carries all three and the other side can attach its camera,
+   * mic and any screen it is presenting to the answer.
    */
   #startSending(peer, { offerEverything = false } = {}) {
     peer.sending = true
@@ -167,6 +181,7 @@ export class PeerMesh {
     if (!offerEverything) return
     if (!peer.audioSender) peer.pc.addTransceiver('audio', { direction: 'recvonly' })
     if (!peer.videoSender) peer.pc.addTransceiver('video', { direction: 'recvonly' })
+    if (!peer.screenSender) peer.pc.addTransceiver('video', { direction: 'recvonly' })
   }
 
   #politeDelay(peer) {
